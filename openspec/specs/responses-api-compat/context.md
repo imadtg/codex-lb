@@ -532,3 +532,10 @@ The native tool resend requirement in [spec.md](spec.md) extends context verific
 The temporary validation view strips replayed namespace labels and native metadata only for tool-lifecycle checks. It is never sent upstream; reasoning, compaction, leading historical controls, metadata, instructions and cache identity remain in the original body. The normal wire serializer still applies. An unknown manifest, missing parallel result, malformed item or changed prefix does not qualify.
 
 This proof does not make the body account-neutral. An unavailable owner fails closed rather than falling back to another account, including when quarantine suppresses anchor injection. Explicit stale-anchor recovery retains the operation fence, no-visible-output check and single-replay limit. Agent-message suffixes and prefix-settled cross-account replay are separate concerns.
+
+## Transcript write scheduling
+
+Each operation starts a single deadline on its first queued event. A full
+batch or explicit drain can flush earlier. Once a backlog starts draining,
+its final partial batch stays eligible. This groups paced writes on slow disks
+while keeping terminal settlement independent of the timer.

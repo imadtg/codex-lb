@@ -261,3 +261,103 @@ async def test_failed_operation_does_not_stall_sibling_backlog_or_become_replaya
         assert writer.finalized == []
     finally:
         await batcher.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spool_format", ["rows_v1", "chunks_v2"])
+async def test_paced_events_accumulate_until_original_deadline(
+    monkeypatch: pytest.MonkeyPatch, spool_format: str
+) -> None:
+    writer = _RecordingWriter(expected_batches=1)
+    batcher = HttpBridgeOperationEventBatcher(
+        writer, max_bytes=1024, batch_size=8, flush_interval_seconds=60, spool_format=spool_format
+    )
+    now = 100.0
+    monkeypatch.setattr("app.modules.proxy.http_bridge_event_batcher.monotonic", lambda: now)
+    try:
+        await _enqueue(batcher, "a", "one")
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert writer.batches == []
+        now += 45
+        await _enqueue(batcher, "a", "two")
+        await _enqueue(batcher, "b", "later")
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert writer.batches == []
+        now += 15
+        # A sibling arrival wakes the scheduler at a's original deadline.
+        await _enqueue(batcher, "c", "wake")
+        await asyncio.wait_for(writer.drained.wait(), timeout=1)
+        assert writer.batches == [("a", ["one", "two"])]
+        assert await batcher.flush_pending_operation(operation_id="b")
+        assert writer.batches == [("a", ["one", "two"]), ("b", ["later"])]
+    finally:
+        await batcher.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spool_format", ["rows_v1", "chunks_v2"])
+async def test_replacement_queue_does_not_inherit_a_ready_batch(spool_format: str) -> None:
+    writer = _BlockedWriter(block_batch=1)
+    batcher = HttpBridgeOperationEventBatcher(
+        writer, max_bytes=1024, batch_size=2, flush_interval_seconds=60, spool_format=spool_format
+    )
+    try:
+        for operation_id in ("a", "b"):
+            await _enqueue(batcher, operation_id, "one")
+            await _enqueue(batcher, operation_id, "two")
+        await asyncio.wait_for(writer.entered.wait(), timeout=1)
+
+        # An explicit drain owns the writer next, ahead of the background
+        # pass's stale selection of b. Insert a new queue before resuming it.
+        async def replace() -> None:
+            await batcher.discard_operation(operation_id="b")
+            await _enqueue(batcher, "b", "new")
+
+        replacement = asyncio.create_task(replace())
+        try:
+            await asyncio.sleep(0)
+            writer.release.set()
+            await asyncio.wait_for(replacement, timeout=1)
+        finally:
+            replacement.cancel()
+            await asyncio.gather(replacement, return_exceptions=True)
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert writer.batches == [("a", ["one", "two"])]
+        assert await batcher.flush_pending_operation(operation_id="b")
+        assert writer.batches[-1] == ("b", ["new"])
+    finally:
+        writer.release.set()
+        await batcher.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spool_format", ["rows_v1", "chunks_v2"])
+async def test_cancelled_background_batch_forces_terminal_settlement(spool_format: str) -> None:
+    writer = _BlockedWriter(block_batch=1)
+    batcher = HttpBridgeOperationEventBatcher(
+        writer, max_bytes=1024, batch_size=1, flush_interval_seconds=60, spool_format=spool_format
+    )
+    try:
+        await _enqueue(batcher, "a", "lost")
+        await asyncio.wait_for(writer.entered.wait(), timeout=1)
+        await batcher.close()
+        result = await batcher.append_terminal_event(
+            operation_id="a",
+            session_id="session",
+            instance_id="instance",
+            owner_epoch=1,
+            event_text="terminal",
+            max_bytes=1024,
+            state="completed",
+        )
+        assert result.settlement_required and not result.persisted
+        writer.append_terminal_operation_event.assert_not_called()
+        writer.append_terminal_operation_chunk.assert_not_called()
+        assert writer.finalized == []
+        assert await batcher.pending_operation_ids() == set()
+    finally:
+        writer.release.set()
+        await batcher.close()

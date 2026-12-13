@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from time import monotonic
 from typing import Any
 
 from app.core.config.settings import get_settings
@@ -21,6 +22,12 @@ class _PendingOperationEvent:
     instance_id: str
     owner_epoch: int
     event_text: str
+
+
+@dataclass(slots=True)
+class _PendingQueue:
+    deadline: float
+    events: list[_PendingOperationEvent] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +104,7 @@ class HttpBridgeOperationEventBatcher:
         self._max_pending_bytes = max_pending_bytes
         self._spool_format = spool_format
         self._terminal_append_timeout_seconds = terminal_append_timeout_seconds
-        self._pending: dict[str, list[_PendingOperationEvent]] = {}
+        self._pending: dict[str, _PendingQueue] = {}
         self._contexts: dict[str, _PendingOperationEvent] = {}
         self._dropped_operations: set[str] = set()
         self._closing_operations: set[str] = set()
@@ -148,15 +155,16 @@ class HttpBridgeOperationEventBatcher:
                     or self._pending_bytes + event_bytes > self._max_pending_bytes
                 ):
                     self._dropped_operations.add(operation_id)
-                    dropped = self._pending.pop(operation_id, [])
-                    self._pending_count -= len(dropped)
-                    self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in dropped)
+                    self._remove_pending(operation_id)
                     logger.info(
                         "Dropping HTTP bridge transcript events after queue overflow operation_id=%s",
                         operation_id,
                     )
                 else:
-                    self._pending.setdefault(operation_id, []).append(pending)
+                    queue = self._pending.get(operation_id)
+                    if queue is None:
+                        queue = self._pending[operation_id] = _PendingQueue(monotonic() + self._flush_interval_seconds)
+                    queue.events.append(pending)
                     self._pending_count += 1
                     self._pending_bytes += event_bytes
         self._wake.set()
@@ -169,41 +177,63 @@ class HttpBridgeOperationEventBatcher:
 
     async def _run(self) -> None:
         while True:
+            # A wake means queues changed. Only a full batch or the oldest
+            # event's deadline makes a new queue ready.
+            self._wake.clear()
+            ready, delay = await self._ready_queues()
+            if ready:
+                for operation_id, queue in ready:
+                    await self._flush_one(operation_id, selected=queue)
+                await asyncio.sleep(0)
+                continue
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=self._flush_interval_seconds)
+                if delay is None:
+                    await self._wake.wait()
+                else:
+                    async with asyncio.timeout(delay):
+                        await self._wake.wait()
             except TimeoutError:
                 pass
-            self._wake.clear()
-            operation_ids = await self._operation_ids_to_flush()
-            for operation_id in operation_ids:
-                await self._flush_one(operation_id)
-            if await self._operation_ids_to_flush():
-                self._wake.set()
 
-    async def _operation_ids_to_flush(self) -> list[str]:
+    async def _ready_queues(self) -> tuple[list[tuple[str, _PendingQueue]], float | None]:
         async with self._lock:
-            return [operation_id for operation_id in self._pending if operation_id not in self._closing_operations]
+            now = monotonic()
+            ready: list[tuple[str, _PendingQueue]] = []
+            delay: float | None = None
+            for operation_id, queue in self._pending.items():
+                if operation_id in self._closing_operations:
+                    continue
+                remaining = queue.deadline - now
+                if len(queue.events) >= self._batch_size or remaining <= 0:
+                    ready.append((operation_id, queue))
+                else:
+                    delay = remaining if delay is None else min(delay, remaining)
+            return ready, delay
 
-    async def _take_batch(self, operation_id: str) -> list[_PendingOperationEvent]:
-        async with self._lock:
-            pending = self._pending.get(operation_id, [])
-            batch = pending[: self._batch_size]
-            if batch:
-                del pending[: len(batch)]
+    def _remove_pending(self, operation_id: str) -> None:
+        queue = self._pending.pop(operation_id, None)
+        if queue is not None:
+            self._pending_count -= len(queue.events)
+            self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in queue.events)
+
+    async def _flush_one(self, operation_id: str, *, selected: _PendingQueue | None = None) -> None:
+        async with self._flush_lock:
+            async with self._lock:
+                queue = self._pending.get(operation_id)
+                if queue is None or operation_id in self._dropped_operations:
+                    return
+                if selected is not None and (queue is not selected or operation_id in self._closing_operations):
+                    return
+                context = self._contexts[operation_id]
+                batch = queue.events[: self._batch_size]
+                del queue.events[: len(batch)]
                 self._pending_count -= len(batch)
                 self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in batch)
-            if not pending:
-                self._pending.pop(operation_id, None)
-            return batch
-
-    async def _flush_one(self, operation_id: str) -> None:
-        async with self._flush_lock:
-            batch = await self._take_batch(operation_id)
-            if not batch:
-                return
-            async with self._lock:
-                if operation_id in self._dropped_operations:
-                    return
+                if queue.events:
+                    # Once draining, the partial tail is eligible next pass.
+                    queue.deadline = 0.0
+                else:
+                    del self._pending[operation_id]
             try:
                 events = [
                     DurableBridgeOperationEventInput(
@@ -225,25 +255,26 @@ class HttpBridgeOperationEventBatcher:
                         events=events,
                         max_bytes=self._max_bytes,
                     )
-                if not persisted:
-                    async with self._lock:
-                        if operation_id in self._contexts:
-                            self._dropped_operations.add(operation_id)
-                        dropped = self._pending.pop(operation_id, [])
-                        self._pending_count -= len(dropped)
-                        self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in dropped)
+            except asyncio.CancelledError:
+                # An extracted batch may or may not have committed. Never
+                # finalize a transcript that could be missing those events.
+                await self._drop_failed_batch(operation_id, context)
+                raise
             except Exception:
-                async with self._lock:
-                    if operation_id in self._contexts:
-                        self._dropped_operations.add(operation_id)
-                    dropped = self._pending.pop(operation_id, [])
-                    self._pending_count -= len(dropped)
-                    self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in dropped)
+                persisted = False
                 logger.debug(
                     "Dropping failed HTTP bridge transcript event batch operation_id=%s",
                     operation_id,
                     exc_info=True,
                 )
+            if not persisted:
+                await self._drop_failed_batch(operation_id, context)
+
+    async def _drop_failed_batch(self, operation_id: str, context: _PendingOperationEvent) -> None:
+        async with self._lock:
+            if self._contexts.get(operation_id) is context:
+                self._dropped_operations.add(operation_id)
+                self._remove_pending(operation_id)
 
     async def flush_operation(self, *, operation_id: str) -> None:
         await self.flush_pending_operation(operation_id=operation_id)
@@ -449,9 +480,7 @@ class HttpBridgeOperationEventBatcher:
                 # give up its transcript and fall back to settlement.
                 return
             self._operation_attempts.pop(operation_id, None)
-            pending = self._pending.pop(operation_id, [])
-            self._pending_count -= len(pending)
-            self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in pending)
+            self._remove_pending(operation_id)
             self._closing_operations.discard(operation_id)
             self._contexts.pop(operation_id, None)
             self._dropped_operations.discard(operation_id)
@@ -586,9 +615,7 @@ class HttpBridgeOperationEventBatcher:
         """Drop an abandoned nonterminal context without finalizing its spool."""
         async with self._flush_lock:
             async with self._lock:
-                pending = self._pending.pop(operation_id, [])
-                self._pending_count -= len(pending)
-                self._pending_bytes -= sum(len(item.event_text.encode("utf-8")) for item in pending)
+                self._remove_pending(operation_id)
                 self._contexts.pop(operation_id, None)
                 self._closing_operations.discard(operation_id)
                 self._dropped_operations.discard(operation_id)
