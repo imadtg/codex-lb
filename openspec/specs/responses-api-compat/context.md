@@ -533,6 +533,28 @@ The temporary validation view strips replayed namespace labels and native metada
 
 This proof does not make the body account-neutral. An unavailable owner fails closed rather than falling back to another account, including when quarantine suppresses anchor injection. Explicit stale-anchor recovery retains the operation fence, no-visible-output check and single-replay limit. Agent-message suffixes and prefix-settled cross-account replay are separate concerns.
 
+## Native Codex HTTP continuity
+
+Codex sometimes returns from a bridge bypass with a locally summarized history
+shorter than the last input seen by the bridge. A text-only restart uses only
+what the client sent. The summary introduction helps recognize that case and
+provides no access to saved messages. If Codex changes that introduction, the
+ordinary ownership checks apply until the new shape is covered.
+
+Native full resends use a separate validation view so reasoning, local tool
+definitions and agent deliveries can stay in the wire input. The proof still
+comes from the original prefix, completed output and ordered tool settlement.
+The receiving provider may decline an encrypted item. The bridge does not
+silently remove that item and try again. Generic replay keeps its plaintext
+projection. Direct WebSocket, forced HTTP and forwarded requests keep their
+existing recovery policies.
+
+A completed replacement can be located by the existing scoped thread identity
+when Codex omits a token. Explicit response and turn aliases take priority.
+The hint uses the existing alias table, with no new column, client token or
+account-management endpoint. Older builds can ignore the hint. They may need
+an explicit token to resume a recovered thread.
+
 ## Transcript write scheduling
 
 Each operation starts a single deadline on its first queued event. A full

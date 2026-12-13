@@ -1976,6 +1976,7 @@ class _HTTPBridgeRequestSubmitMixin:
             callable(record_operation)
             and (
                 request_state.previous_response_id is not None
+                or request_state.bridge_quota_handoff_eligible
                 or request_state.operation_rebind_required
                 or recovery_attempt_consumed
             )
@@ -2913,6 +2914,10 @@ class _HTTPBridgeRequestSubmitMixin:
                         session.admission_waiter_count = max(0, session.admission_waiter_count - 1)
                         admission_waiter_registered = False
                     request_enqueued = True
+
+                    # The reader can receive a definitive refusal before send returns.
+                    if request_state.logical_thread_key is not None:
+                        request_state.recovery_alias_receipt = recovery_receipt
 
                     def mark_upstream_send_started() -> None:
                         nonlocal upstream_send_started

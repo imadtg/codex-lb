@@ -75,12 +75,7 @@ _HTTP_BRIDGE_BACKGROUND_CLEANUP_WARN_THRESHOLD = 100
 
 
 def _recovery_can_rebind_live_alias(session: _HTTPBridgeSession) -> bool:
-    return session.key.affinity_kind in HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_REBINDABLE_KINDS or (
-        is_http_bridge_account_neutral_replay(
-            kind=session.key.affinity_kind,
-            key=session.key.affinity_key,
-        )
-    )
+    return session.key.affinity_kind in HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_REBINDABLE_KINDS
 
 
 def _requires_durable_recovery_alias_serialization(session: _HTTPBridgeSession) -> bool:
@@ -455,6 +450,7 @@ class _HTTPBridgeSessionRegistryMixin:
         input_item_count: int | None = None,
         input_full_fingerprint: str | None = None,
         pending_tool_calls: Mapping[str, str] | None = None,
+        logical_thread_key: str | None = None,
     ) -> bool:
         if _requires_durable_recovery_alias_serialization(session):
             async with session.recovery_alias_lock:
@@ -464,6 +460,7 @@ class _HTTPBridgeSessionRegistryMixin:
                     input_item_count=input_item_count,
                     input_full_fingerprint=input_full_fingerprint,
                     pending_tool_calls=pending_tool_calls,
+                    logical_thread_key=logical_thread_key,
                 )
         return await self._register_http_bridge_previous_response_id_impl(
             session,
@@ -471,6 +468,7 @@ class _HTTPBridgeSessionRegistryMixin:
             input_item_count=input_item_count,
             input_full_fingerprint=input_full_fingerprint,
             pending_tool_calls=pending_tool_calls,
+            logical_thread_key=logical_thread_key,
         )
 
     async def _register_http_bridge_previous_response_id_impl(
@@ -481,6 +479,7 @@ class _HTTPBridgeSessionRegistryMixin:
         input_item_count: int | None = None,
         input_full_fingerprint: str | None = None,
         pending_tool_calls: Mapping[str, str] | None = None,
+        logical_thread_key: str | None = None,
     ) -> bool:
         stripped_response_id = response_id.strip()
         if not stripped_response_id:
@@ -537,6 +536,7 @@ class _HTTPBridgeSessionRegistryMixin:
             input_item_count=input_item_count,
             input_full_fingerprint=input_full_fingerprint,
             pending_tool_calls=pending_tool_calls,
+            logical_thread_key=logical_thread_key,
             instance_id=_service_get_settings().http_responses_session_bridge_instance_id,
             lease_ttl_seconds=_http_bridge_durable_lease_ttl_seconds(),
             local_alias_was_published=not defer_durable_publication,

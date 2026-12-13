@@ -45,6 +45,7 @@ from app.modules.api_keys.service import (
 )
 from app.modules.proxy.affinity import _AffinityPolicy
 from app.modules.proxy.affinity_observation import AffinityObservation
+from app.modules.proxy.durable_bridge_repository import DurableBridgeAliasRegistrationReceipt
 from app.modules.proxy.helpers import _normalize_error_code, _parse_openai_error, classify_upstream_failure
 from app.modules.proxy.load_balancer import (
     AccountLease,
@@ -1311,6 +1312,12 @@ class _WebSocketRequestState:
     durable_capability_lineage_required: bool = False
     file_required_preferred_account: bool = False
     durable_owner_bound_full_resend: bool = False
+    # Only a portable, independently verified bridge resend can defer quota
+    # recovery from the socket reader to the operation-owning stream.
+    bridge_quota_handoff_eligible: bool = False
+    bridge_quota_rejected: bool = False
+    recovery_alias_receipt: DurableBridgeAliasRegistrationReceipt | None = None
+    logical_thread_key: str | None = None
     bridge_soft_capacity_reroute_allowed: bool = False
     error_code_override: str | None = None
     error_message_override: str | None = None

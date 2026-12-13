@@ -18,7 +18,7 @@ HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_KEY_PREFIX = "account-neutral-replay:v1:"
 # omitting it here would accidentally remove safe owner-unavailable recovery
 # merely because Codex now supplies a more precise canonical identity.
 HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_REBINDABLE_KINDS = frozenset(
-    {"prompt_cache", "session_header", "thread_header", "turn_state_header"}
+    {"prompt_cache", "session_header", "thread_header", "turn_state_header", "internal_unanchored_parallel"}
 )
 _HTTP_BRIDGE_SESSION_AFFINITY_HEADERS = frozenset(
     {

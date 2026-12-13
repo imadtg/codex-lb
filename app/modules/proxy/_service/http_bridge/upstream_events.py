@@ -83,6 +83,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_request_counts_against_queue,
     _http_bridge_request_state_holds_safe_replay,
     _http_bridge_retry_circuit_attempt_selection_for_pending_requests,
+    _http_bridge_turn_state_alias_key,
     _log_http_bridge_event,
     _normalize_http_bridge_error_event,
     _record_http_bridge_denied_anchor_fence,
@@ -228,6 +229,7 @@ from app.modules.proxy.continuity import is_http_bridge_account_neutral_replay
 from app.modules.proxy.helpers import (
     _normalize_error_code,
     is_upstream_model_capacity_error,
+    is_upstream_usage_limit_rejection,
 )
 from app.modules.proxy.replay_safety import durable_tool_call_identity
 from app.modules.proxy.tool_call_dedupe import (
@@ -1530,6 +1532,41 @@ async def _clear_durable_http_bridge_response_anchor(
         cache_key_family=session.key.affinity_kind,
         model_class=_extract_model_class(session.request_model) if session.request_model else None,
     )
+
+
+async def _rollback_quota_rejected_recovery_alias(
+    service: Any, session: _HTTPBridgeSession, state: _WebSocketRequestState
+) -> None:
+    """Restore the earlier turn only if this unaccepted replacement still owns it."""
+    receipt = state.recovery_alias_receipt
+    if receipt is None:
+        return
+    async with session.lifecycle_lock, session.recovery_alias_lock:
+        async with session.pending_lock:
+            if any(pending is not state for pending in session.pending_requests):
+                return
+        rollback = scheduler_for(service).create_task(
+            service._durable_bridge.rollback_recovery_turn_state_registration(receipt=receipt)
+        )
+        try:
+            restored, cancellation = await _await_task_deferring_cancellation(rollback)
+        except Exception:
+            logger.warning("Failed to restore turn after quota rejection", exc_info=True)
+            return
+        if restored:
+            alias = receipt.alias_value
+            async with service._http_bridge_lock:
+                key = _http_bridge_turn_state_alias_key(alias, session.key.api_key_id)
+                if service._http_bridge_turn_state_index.get(key) == session.key:
+                    service._http_bridge_turn_state_index.pop(key, None)
+                session.downstream_turn_state_aliases.discard(alias)
+                session.synthesized_downstream_turn_state_aliases.discard(alias)
+                session.turn_state_alias_registration_generations.pop(alias, None)
+                if session.downstream_turn_state == alias:
+                    session.downstream_turn_state = None
+            state.recovery_alias_receipt = None
+        if cancellation is not None:
+            raise cancellation
 
 
 async def _abandon_durable_http_bridge_continuity(
@@ -3895,6 +3932,47 @@ class _HTTPBridgeUpstreamEventsMixin:
             payload=payload,
         )
         retry_error_message = _websocket_event_error_message(event_type, payload)
+        # A durably registered operation must be rebound by its owning stream.
+        # An in-place socket retry cannot safely transfer its settlement.
+        quota_refusal = (
+            status_request_state is not None
+            and event_type in {"error", "response.failed"}
+            and status_request_state.response_id is None
+            and status_request_state.response_event_count == 0
+            and not status_request_state.downstream_visible
+            and not has_other_pending_requests
+            and is_upstream_usage_limit_rejection(
+                error_code=_normalize_error_code(
+                    _websocket_event_error_code(event_type, payload),
+                    _websocket_event_error_type(event_type, payload),
+                ),
+                message=retry_error_message,
+            )
+        )
+        if (
+            quota_refusal
+            and status_request_state is not None
+            and status_request_state.recovery_alias_receipt is not None
+        ):
+            await _rollback_quota_rejected_recovery_alias(self, session, status_request_state)
+        if (
+            quota_refusal
+            and status_request_state is not None
+            and status_request_state.operation_registered
+            and status_request_state.bridge_quota_handoff_eligible
+            and status_request_state.replay_count == 0
+        ):
+            await self._handle_or_defer_precreated_stream_health(
+                status_request_state,
+                session.account,
+                _websocket_event_upstream_error(event_type, payload),
+                "usage_limit_reached",
+                observed_at=received_at,
+            )
+            status_request_state.bridge_quota_rejected = True
+            status_request_state.error_http_status_override = 429
+            retry_error_code = None
+            owner_pinned_quota_error = None
         # An accepted anchored request waits only when the pre-created retry
         # can actually re-send it (proxy-injected anchor); a client-supplied
         # anchor falls through to the transparent-code branch, which forwards
@@ -4191,7 +4269,11 @@ class _HTTPBridgeUpstreamEventsMixin:
                     if status_request_state in session.pending_requests:
                         session.pending_requests.remove(status_request_state)
                         session.queued_request_count = max(0, session.queued_request_count - 1)
-                if staged:
+                if staged and quota_refusal and status_request_state.error_code_override == "no_accounts":
+                    # No replacement was sent. Keep the provider's actual refusal.
+                    _clear_websocket_request_error_overrides(status_request_state)
+                    status_request_state.error_http_status_override = 429
+                elif staged:
                     # A busy create gate forwards the upstream terminal as-is;
                     # only a replay that was attempted and failed is rewritten.
                     status_request_state.error_http_status_override = 502
@@ -4407,6 +4489,11 @@ class _HTTPBridgeUpstreamEventsMixin:
                     matched_request_state.input_full_fingerprint if matched_request_state.input_item_count > 0 else None
                 ),
                 pending_tool_calls=_durable_pending_tool_call_manifest(matched_request_state, payload),
+                logical_thread_key=(
+                    matched_request_state.logical_thread_key
+                    if session.key.affinity_kind == "internal_unanchored_parallel"
+                    else None
+                ),
             )
             completion_anchor_registration_confirmed = alias_registered
             if not alias_registered and anchor_advance_supersession is not None:
@@ -4634,8 +4721,9 @@ class _HTTPBridgeUpstreamEventsMixin:
                 session.last_completed_input_prefix_fingerprint = terminal_request_state.input_full_fingerprint
 
         normalize_error_event = (
-            terminal_request_state is None or terminal_request_state.enforce_openai_sdk_contract
-        ) and (matched_request_state is None or matched_request_state.enforce_openai_sdk_contract)
+            (terminal_request_state is None or terminal_request_state.enforce_openai_sdk_contract)
+            and (matched_request_state is None or matched_request_state.enforce_openai_sdk_contract)
+        ) or (status_request_state is not None and status_request_state.bridge_quota_rejected)
         settlement_payload = payload
         settlement_event = event
         settlement_event_type = event_type

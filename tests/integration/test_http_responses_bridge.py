@@ -23234,3 +23234,177 @@ async def test_v1_responses_http_bridge_routes_backed_off_hard_continuity_owner(
     assert len(sibling_upstream.sent_text) == 1
     assert len(owner_turn2_upstream.sent_text) == 1
     assert json.loads(owner_turn2_upstream.sent_text[0])["previous_response_id"] == first_response_id
+
+
+@pytest.mark.parametrize("error_code", ["continuity_owner_conflict", CONTINUITY_OWNER_UNAVAILABLE])
+async def test_local_compaction_after_bridge_bypass(async_client, app_instance, monkeypatch, error_code):
+    """A client summary replaces rather than extends the bridge's saved history."""
+    _install_bridge_settings(monkeypatch, enabled=True)
+    owner = await _get_account(await _import_account(async_client, "acc_old_window", "old-window@example.com"))
+    replacement = await _get_account(await _import_account(async_client, "acc_new_window", "new-window@example.com"))
+    first = _ClosingBridgeUpstreamWebSocket("resp_before_compaction")
+    fresh = _FakeBridgeUpstreamWebSocket("resp_after_compaction")
+    selected = []
+
+    async def select_account(self, deadline, **kwargs):
+        if kwargs.get("preferred_account_id") == owner.id:
+            return AccountSelection(account=None, error_message="Owner blocked", error_code=error_code)
+        account = owner if not selected else replacement
+        selected.append(account.id)
+        return AccountSelection(account=account, error_message=None, error_code=None)
+
+    async def ensure_fresh(self, target, **kwargs):
+        return target
+
+    async def connect(*args, **kwargs):
+        return fresh if len(selected) > 1 else first
+
+    monkeypatch.setattr(proxy_module.ProxyService, "_select_account_with_budget", select_account)
+    monkeypatch.setattr(proxy_module.ProxyService, "_ensure_fresh_with_budget", ensure_fresh)
+    monkeypatch.setattr(proxy_module, "connect_responses_websocket", connect)
+    route = "/backend-api/codex/responses"
+    headers = {"session_id": "compact-session", "thread-id": "compact-thread"}
+    body = {"model": "gpt-6.3-astra", "instructions": "Continue.", "prompt_cache_key": "compact-cache"}
+
+    async def send(items, **extra):
+        return await async_client.post(route, headers=headers, json={**body, "input": items, **extra})
+
+    original = [{"role": "user", "content": f"Prior message {i}"} for i in range(53)]
+    prior = await send(original)
+    assert prior.status_code == 200
+    service = get_proxy_service_for_app(app_instance)
+    async with service._http_bridge_lock:
+        service._http_bridge_sessions.clear()
+
+    history = [
+        {
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [{"type": "function", "name": "read", "parameters": {"type": "object", "properties": {}}}],
+        },
+        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "Preserve context."}]},
+        *original[:33],
+    ]
+    summary = {
+        "type": "message",
+        "role": "user",
+        "content": [
+            {
+                "type": "input_text",
+                "text": (
+                    "Another language model started to solve this problem and produced a summary "
+                    "of its thinking process. "
+                    "You also have access to the state of the tools that were used by that language model. "
+                    "Use this to build on the work that has already been done and avoid duplicating work. "
+                    "Here is the summary produced by the other language model, use the information in this summary "
+                    "to assist with your own analysis:\nCompleted step one."
+                ),
+            }
+        ],
+    }
+    summary["internal_chat_message_metadata_passthrough"] = {
+        "turn_id": "test-turn",
+        "content_item_kinds": ["text"],
+        "content_item_metadata": [{"provenance": {"type": "local", "hook": False}}],
+    }
+    for unsafe in (
+        history,
+        [*history, summary, {"type": "function_call_output", "call_id": "orphan", "output": "x"}],
+        [*history, summary, {"role": "user", "content": [{"type": "input_file", "file_id": "file-locked"}]}],
+    ):
+        refused = await send(unsafe)
+        assert refused.status_code in {502, 503}, refused.text
+        assert selected == [owner.id]
+    compacted = [*history, summary]
+    anchored = await send(compacted, previous_response_id="resp_before_compaction_1")
+    assert anchored.status_code in {502, 503}, anchored.text
+    assert selected == [owner.id]
+    result = await send(compacted)
+    assert result.status_code == 200, result.text
+    assert selected == [owner.id, replacement.id]
+    wire = json.loads(fresh.sent_text[0])
+    assert "previous_response_id" not in wire
+    assert wire["input"] == compacted
+    if error_code == CONTINUITY_OWNER_UNAVAILABLE:
+        headers["x-codex-turn-state"] = result.headers["x-codex-turn-state"]
+    follow_up = await send(
+        [
+            *compacted,
+            {"role": "assistant", "content": [{"type": "output_text", "text": "OK"}]},
+            {"role": "user", "content": "Continue."},
+        ]
+    )
+    assert follow_up.status_code == 200, follow_up.text
+    assert len(fresh.sent_text) == 2
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_native_bridge_quota_handoff_before_acceptance_only(async_client, monkeypatch, accepted):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    owner = await _get_account(await _import_account(async_client, "acc_quota_first", "first@example.com"))
+    replacement = await _get_account(await _import_account(async_client, "acc_quota_next", "next@example.com"))
+
+    class QuotaSocket(_FakeBridgeUpstreamWebSocket):
+        async def send_text(self, text):
+            if not self.sent_text:
+                await super().send_text(text)
+                return
+            self.sent_text.append(text)
+            if accepted:
+                created = {"type": "response.created", "response": {"id": "resp_accepted", "status": "in_progress"}}
+                await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(created)))
+            error = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
+            frame = {"type": "error", "status": 429, "error": error}
+            await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
+
+    first = QuotaSocket("resp_first")
+    fresh = _FakeBridgeUpstreamWebSocket("resp_replacement")
+    selections = []
+
+    async def select_account(self, deadline, **kwargs):
+        selections.append(set(kwargs.get("exclude_account_ids") or ()))
+        return AccountSelection(
+            account=owner if len(selections) == 1 else replacement, error_message=None, error_code=None
+        )
+
+    async def ensure_fresh(self, target, **kwargs):
+        return target
+
+    async def connect(*args, **kwargs):
+        return first if len(selections) == 1 else fresh
+
+    monkeypatch.setattr(proxy_module.ProxyService, "_select_account_with_budget", select_account)
+    monkeypatch.setattr(proxy_module.ProxyService, "_ensure_fresh_with_budget", ensure_fresh)
+    monkeypatch.setattr(proxy_module, "connect_responses_websocket", connect)
+
+    async def send(items):
+        return await async_client.post(
+            "/backend-api/codex/responses",
+            headers={"session_id": "quota-session", "thread-id": "quota-thread"},
+            json={"model": "gpt-6.3-astra", "instructions": "Continue.", "input": items},
+        )
+
+    def completed(response):
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+        return next(event["response"] for event in events if event["type"] == "response.completed")
+
+    original = [{"role": "user", "content": "Start."}]
+    prior = await send(original)
+    assert prior.status_code == 200, prior.text
+    full = [*original, *completed(prior)["output"], {"role": "user", "content": "Next."}]
+    result = await send(full)
+    assert len(first.sent_text) == 2
+    assert json.loads(first.sent_text[1])["previous_response_id"] == completed(prior)["id"]
+    if accepted:
+        assert result.status_code >= 400 or "error" in result.text
+        assert len(selections) == 1
+        assert not fresh.sent_text
+        return
+    assert result.status_code == 200, result.text
+    assert selections == [set(), {owner.id}]
+    replay = json.loads(fresh.sent_text[0])
+    assert "previous_response_id" not in replay
+    assert replay["input"] == full
+    followup = await send([*full, *completed(result)["output"], {"role": "user", "content": "Finish."}])
+    assert followup.status_code == 200, followup.text
+    assert json.loads(fresh.sent_text[1])["previous_response_id"] == completed(result)["id"]

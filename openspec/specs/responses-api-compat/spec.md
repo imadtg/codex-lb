@@ -6885,8 +6885,8 @@ outputs. Unknown or malformed agent-message shapes MUST NOT authorize replay.
 The fresh bridge and bounded explicit stale-anchor recovery paths SHALL retain
 the original input items and their order, including reasoning and encrypted
 agent-message content, while omitting the stale `previous_response_id`.
-The request MUST remain pinned to the proven durable account and MUST fail
-closed if that account is unavailable. This proof MUST NOT make an agent-message
+With only same-owner proof the request MUST remain pinned to the proven durable
+account and MUST fail closed if that account is unavailable. This proof MUST NOT make an agent-message
 payload eligible for account-neutral replay or relax existing operation fences,
 replay limits, or the ban on replay after visible response output.
 
@@ -11211,9 +11211,9 @@ their unrelated fields do not participate in effort authorization.
 
 An HTTP bridge request MAY move from an unavailable continuity owner to another account only after a typed pre-visible `continuity_owner_unavailable` account-selection result, which the HTTP bridge maps to `previous_response_owner_unavailable`, and positive durable proof that the request contains the complete retained input history. A missing durable owner is not a selector result and MUST fail closed without replay. The durable row MUST provide a positive input-item count and full fingerprint, and the corresponding raw prefix of the incoming list-shaped input MUST match both before any projection occurs.
 
-After the raw prefix proof, the service MUST construct a deterministic plaintext projection by omitting `reasoning`, `web_search_call`, `tool_search_call`, and `tool_search_output` items and removing upstream `id` fields from every retained input item. Retained `internal_chat_message_metadata_passthrough` MUST contain only a nonblank string `turn_id` when present. The projected suffix after the projected prefix MUST contain a completed assistant `output_text` or `refusal` boundary with nonblank content followed by nonblank fresh text or valid fresh file/image input. The suffix MAY contain multiple intervening turns only when every non-final user-input sequence is followed by another completed assistant boundary and the final sequence ends in fresh input. Direct intrinsic calls MAY precede an assistant boundary only when terminal completed or failed outputs settle every represented call in order. A call at the end of the verified raw prefix MAY be settled by its matching output at the start of the suffix. A direct-call/output sequence alone MUST NOT prove completeness because the persisted metadata does not identify omitted parallel calls, unless the suffix without a completed assistant boundary (with or without trailing fresh user input) exactly settles a known durable pending-tool manifest as defined in "Exact tool-manifest replay preserves fresh user follow-up"; an unknown manifest MUST still fail closed and MUST NOT be routed to another account. A matching prefix followed only by new user input, empty content, tool-call-only output, in-progress or partial retained output, duplicate, unmatched, or unresolved calls, or misordered call output MUST fail closed.
+For generic replay, after the raw prefix proof, the service MUST construct a deterministic plaintext projection by omitting `reasoning`, `web_search_call`, `tool_search_call`, and `tool_search_output` items and removing upstream `id` fields from every retained input item. Retained `internal_chat_message_metadata_passthrough` MUST contain only a nonblank string `turn_id` when present. The projected suffix after the projected prefix MUST contain a completed assistant `output_text` or `refusal` boundary with nonblank content followed by nonblank fresh text or valid fresh file/image input. The suffix MAY contain multiple intervening turns only when every non-final user-input sequence is followed by another completed assistant boundary and the final sequence ends in fresh input. Direct intrinsic calls MAY precede an assistant boundary only when terminal completed or failed outputs settle every represented call in order. A call at the end of the verified raw prefix MAY be settled by its matching output at the start of the suffix. A direct-call/output sequence alone MUST NOT prove completeness because the persisted metadata does not identify omitted parallel calls, unless the suffix without a completed assistant boundary (with or without trailing fresh user input) exactly settles a known durable pending-tool manifest as defined in "Exact tool-manifest replay preserves fresh user follow-up"; an unknown manifest MUST still fail closed and MUST NOT be routed to another account. A matching prefix followed only by new user input, empty content, tool-call-only output, in-progress or partial retained output, duplicate, unmatched, or unresolved calls, or misordered call output MUST fail closed.
 
-The service MUST validate the complete projected request after removing `previous_response_id`; it MUST reject nonblank conversation or prompt handles, remaining encrypted content, compaction, opaque account-scoped file/container/vector handles, nonportable file schemes, hosted, MCP, program-mediated, or unknown call or tool-choice state, unknown top-level fields, unknown or malformed top-level reasoning configuration, malformed message/content shapes, and tool outputs without exactly one matching intrinsic call. Assistant messages MUST contain only supported output parts, while user, system, and developer messages MUST contain only supported input parts. Inline data images and HTTP(S) file/image content MAY remain eligible. Eligible declared tools, tool choices, and retained direct calls MUST be shape-validated, account-neutral, and self-contained. Web-search filters, context size, and approximate location MUST use only the recognized nested fields and value types. An apply-patch call MUST use exactly one representation: a recognized structured `operation` with its exact discriminated fields, a nonblank legacy `patch`, or a nonblank legacy `input`.
+For generic replay, the service MUST validate the complete projected request after removing `previous_response_id`; it MUST reject nonblank conversation or prompt handles, remaining encrypted content, compaction, opaque account-scoped file/container/vector handles, nonportable file schemes, hosted, MCP, program-mediated, or unknown call or tool-choice state, unknown top-level fields, unknown or malformed top-level reasoning configuration, malformed message/content shapes, and tool outputs without exactly one matching intrinsic call. Assistant messages MUST contain only supported output parts, while user, system, and developer messages MUST contain only supported input parts. Inline data images and HTTP(S) file/image content MAY remain eligible. Eligible declared tools, tool choices, and retained direct calls MUST be shape-validated, account-neutral, and self-contained. Web-search filters, context size, and approximate location MUST use only the recognized nested fields and value types. An apply-patch call MUST use exactly one representation: a recognized structured `operation` with its exact discriminated fields, a nonblank legacy `patch`, or a nonblank legacy `input`.
 
 For an eligible replay, the service MUST remove `previous_response_id`, strip every downstream session/turn alias, clear hard affinity, exclude the unavailable owner, prevent initial bridge-owner forwarding, and submit the complete projected request through a fresh server-namespaced recovery lane. It MUST NOT replay after downstream-visible output. Selection policy conflicts, authentication/connection failures after selection, incomplete history, or any unsafe request state MUST remain fail-closed.
 
@@ -11233,7 +11233,7 @@ For an eligible replay, the service MUST remove `previous_response_id`, strip ev
 - **WHEN** required-owner selection returns typed `continuity_owner_unavailable` before output
 - **THEN** the same fresh-replay rules apply after the injected anchor is removed
 
-#### Scenario: Verified resend contains owner-bound reasoning
+#### Scenario: Generic verified resend contains owner-bound reasoning
 
 - **GIVEN** a verified full resend contains encrypted reasoning, server-assigned item IDs, and completed web or tool-search bookkeeping
 - **AND** its retained assistant and direct-tool content is otherwise complete and portable
@@ -12079,3 +12079,56 @@ A separately authorized Codex subscription account handoff SHALL preserve the or
 #### Scenario: Bound or malformed native input
 - **WHEN** a request retains an account-bound handle, an unknown input shape, or invalid encrypted context
 - **THEN** the native projection declines the request
+
+### Requirement: Local Codex compaction can start a fresh HTTP bridge generation
+
+When initial selection rejects a shorter, self-contained Codex local text restart with conflicting or unavailable ownership, the bridge SHALL permit one fresh selection without the old response or session affinity. It MUST retain the client text, instructions, tools and API-key restrictions. This exception MUST NOT load prior content into the fresh request or delete the predecessor.
+
+#### Scenario: Local summary returns after a bridge bypass
+
+- **GIVEN** a completed bridge history and an unanchored shorter input containing Codex developer context, user text and a local compaction summary
+- **WHEN** the original owner conflicts with session affinity or is unavailable before dispatch
+- **THEN** the fresh request carries the self-contained context and no prior response reference
+- **AND** its completion can be continued on the replacement
+
+#### Scenario: Ordinary truncation is insufficient
+
+- **WHEN** a shorter request lacks the local summary shape, names a previous response, has a pinned file or contains unverified tool state
+- **THEN** the bridge MUST NOT use local compaction recovery
+
+### Requirement: Verified pre-acceptance quota handoff
+
+The bridge SHALL allow one replacement dispatch on a different eligible account after a definitive pre-creation quota rejection of a durably fenced, verified portable resend. It MUST preserve the operation identity, retained input and external settlement ownership.
+
+#### Scenario: Quota rejected before acceptance
+
+- **WHEN** an owner rejects a verified full resend for quota before creation or visible output
+- **THEN** the bridge may rebind the operation once and send its portable history without the stale anchor
+
+#### Scenario: Unsafe quota replay is refused
+
+- **WHEN** a response was accepted, output became visible, another request is pending, the operation is unfenced or a file pins the request
+- **THEN** this handoff MUST NOT dispatch a replacement
+
+### Requirement: Completed native threads survive a bridge handoff
+
+The bridge SHALL publish a completed model or recovery fork as a routing hint in the same owner-fenced transaction as its response. The hint MUST be scoped to the API key and the original process and thread identity. It MUST NOT override an explicit response or turn token, resurrect a detached owner, or replace a live recovery lease.
+
+#### Scenario: A client omits the turn token after recovery
+
+- **WHEN** the next unanchored request uses the same process, thread and API key
+- **THEN** it can continue on the completed replacement
+- **AND** another API key or thread cannot access that hint
+
+#### Scenario: A replacement rejects the request
+
+- **WHEN** a provisional replacement explicitly rejects the request for exhausted usage before creation and no sibling is pending
+- **THEN** the bridge may restore the previous turn alias only while the provisional registration remains current
+- **AND** acceptance, ambiguous transport loss or visible output MUST NOT permit that rollback
+
+#### Scenario: Upstream denies an injected response ID
+
+- **WHEN** a native thread's latest injected anchor is explicitly denied
+- **THEN** the bridge removes the denied ID and alias under the existing owner and response fences
+- **AND** preserves the completed input count, fingerprint and manifest for a later verified client resend
+- **AND** a new completion, ownership change or explicit retirement cannot inherit that proof

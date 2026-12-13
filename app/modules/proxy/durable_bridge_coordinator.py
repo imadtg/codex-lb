@@ -211,6 +211,14 @@ class DurableBridgeSessionCoordinator:
                 )
             if resolved_aliases:
                 return _to_lookup(resolved_aliases[0][1])
+            # A model transition or recovery can complete on a separate row.
+            # Only follow its hint for the original, unanchored thread key.
+            if session_key_kind == "thread_header" and turn_state is None and previous_response_id is None:
+                completed = await repository.resolve_alias(
+                    alias_kind="logical_thread", alias_value=session_key_value, api_key_scope=api_key_scope
+                )
+                if completed is not None and not durable_bridge_snapshot_is_detached(completed):
+                    return _to_lookup(completed)
             snapshot = await repository.get_session(
                 session_key_kind=session_key_kind,
                 session_key_value=session_key_value,
@@ -1153,6 +1161,7 @@ class DurableBridgeSessionCoordinator:
         input_item_count: int | None = None,
         input_full_fingerprint: str | None = None,
         pending_tool_calls: Mapping[str, str] | None = None,
+        logical_thread_key: str | None = None,
     ) -> DurableBridgeAliasRegistration:
         api_key_scope = durable_bridge_api_key_scope(api_key_id)
         async with self._session() as session:
@@ -1168,6 +1177,7 @@ class DurableBridgeSessionCoordinator:
                 latest_input_item_count=input_item_count,
                 latest_input_full_fingerprint=input_full_fingerprint,
                 latest_pending_tool_calls=pending_tool_calls,
+                logical_thread_key=logical_thread_key,
             )
 
     async def register_session_header(

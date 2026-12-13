@@ -151,13 +151,20 @@ def _encode_pending_tool_calls(response_id: str, value: Mapping[str, str] | None
 
 
 def _decode_pending_tool_calls(response_id: str | None, value: str | None) -> dict[str, str] | None:
-    if response_id is None or value is None:
+    if value is None:
         return None
     try:
         payload = json.loads(value)
     except (TypeError, ValueError):
         return None
-    if not isinstance(payload, dict) or payload.get("response_id") != response_id:
+    if not isinstance(payload, dict):
+        return None
+    recorded = payload.get("response_id")
+    if not isinstance(recorded, str) or not recorded.strip():
+        return None
+    # A provider can deny a proxy-injected anchor without invalidating the
+    # completed history. A newer response must never inherit its manifest.
+    if response_id is not None and recorded != response_id:
         return None
     calls = payload.get("calls")
     if not isinstance(calls, dict):
@@ -1491,11 +1498,15 @@ class DurableBridgeRepository:
         and other response aliases remain routable.
         """
 
+        # A denied ID cannot be used again. Keep only the completed proof
+        # for a later unanchored resend on the same native thread. Explicit
+        # retirement, account changes and ordinary anchor resets still erase it.
+        thread = HttpBridgeSessionRecord.session_key_kind == "thread_header"
         values: dict[str, object] = {
             "latest_response_id": None,
-            "latest_input_item_count": None,
-            "latest_input_full_fingerprint": None,
-            "latest_pending_tool_calls_json": None,
+            "latest_input_item_count": case((thread, HttpBridgeSessionRecord.latest_input_item_count)),
+            "latest_input_full_fingerprint": case((thread, HttpBridgeSessionRecord.latest_input_full_fingerprint)),
+            "latest_pending_tool_calls_json": case((thread, HttpBridgeSessionRecord.latest_pending_tool_calls_json)),
         }
         async with sqlite_writer_section():
             cleared = await self._session.execute(
@@ -3986,6 +3997,7 @@ class DurableBridgeRepository:
         latest_input_item_count: int | None = None,
         latest_input_full_fingerprint: str | None = None,
         latest_pending_tool_calls: Mapping[str, str] | None = None,
+        logical_thread_key: str | None = None,
     ) -> DurableBridgeAliasRegistration:
         """Register continuity only while the caller still owns the durable row."""
 
@@ -4041,6 +4053,14 @@ class DurableBridgeRepository:
             if not registered:
                 await self._session.rollback()
                 return DurableBridgeAliasRegistration.ALIAS_PROTECTED
+            if logical_thread_key is not None and latest_response_id is not None:
+                # The response and its thread hint share the same owner fence and transaction.
+                await self._execute_alias_upsert(
+                    session_id=session_id,
+                    alias_kind="logical_thread",
+                    alias_value=logical_thread_key,
+                    api_key_scope=api_key_scope,
+                )
             await self._session.commit()
         return DurableBridgeAliasRegistration.REGISTERED
 
@@ -4305,10 +4325,15 @@ class DurableBridgeRepository:
                 HttpBridgeSessionRecord.session_key_value != HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_KEY_PREFIX,
             )
         )
-        existing_target_is_rebindable = HttpBridgeSessionAlias.session_id.in_(
-            select(HttpBridgeSessionRecord.id).where(
-                HttpBridgeSessionRecord.session_key_kind.in_(HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_REBINDABLE_KINDS),
-            )
+        # Model forks share a key kind with recovery rows. Live recovery
+        # owners remain protected until their lease is released or expires.
+        existing_target_is_rebindable = and_(
+            HttpBridgeSessionAlias.session_id.in_(
+                select(HttpBridgeSessionRecord.id).where(
+                    HttpBridgeSessionRecord.session_key_kind.in_(HTTP_BRIDGE_ACCOUNT_NEUTRAL_REPLAY_REBINDABLE_KINDS),
+                )
+            ),
+            ~existing_target_is_account_neutral_replay,
         )
         existing_target_is_replaceable_recovery = HttpBridgeSessionAlias.session_id.in_(
             select(HttpBridgeSessionRecord.id).where(

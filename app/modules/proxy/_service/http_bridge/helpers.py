@@ -4152,6 +4152,7 @@ async def _persist_http_bridge_previous_response_alias(
     pending_tool_calls: Mapping[str, str] | None,
     instance_id: str,
     lease_ttl_seconds: float,
+    logical_thread_key: str | None = None,
     local_alias_was_published: bool = True,
 ) -> DurableBridgeAliasRegistration | None:
     owner_epoch = session.durable_owner_epoch
@@ -4166,6 +4167,7 @@ async def _persist_http_bridge_previous_response_alias(
             input_item_count=input_item_count,
             input_full_fingerprint=input_full_fingerprint,
             pending_tool_calls=pending_tool_calls,
+            logical_thread_key=logical_thread_key,
         )
     except Exception:
         logger.warning("Failed to persist durable HTTP bridge previous_response_id alias", exc_info=True)

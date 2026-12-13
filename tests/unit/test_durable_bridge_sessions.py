@@ -3863,3 +3863,70 @@ async def test_reclaimed_detached_row_fences_prior_generation_operations(
         request_text='{"model":"gpt-5.4","input":"new turn"}',
     )
     assert accepted is not None
+
+
+@pytest.mark.asyncio
+async def test_completed_model_fork_hint_is_scoped_and_does_not_override_explicit_response(
+    coordinator: DurableBridgeSessionCoordinator,
+) -> None:
+    async def complete(kind, key, account, response_id, *, hint=None):
+        claim = await coordinator.claim_live_session(
+            session_key_kind=kind,
+            session_key_value=key,
+            api_key_id="scope",
+            instance_id="instance",
+            owner_process_epoch="process",
+            lease_ttl_seconds=60,
+            account_id=account,
+            model="gpt-5.6-sol",
+            service_tier=None,
+            latest_turn_state=None,
+            latest_response_id=None,
+            allow_takeover=True,
+        )
+        result = await coordinator.register_previous_response_id(
+            session_id=claim.session_id,
+            api_key_id="scope",
+            instance_id="instance",
+            owner_epoch=claim.owner_epoch,
+            response_id=response_id,
+            lease_ttl_seconds=60,
+            input_item_count=3,
+            input_full_fingerprint="c" * 64,
+            pending_tool_calls={},
+            logical_thread_key=hint,
+        )
+        assert result == DurableBridgeAliasRegistration.REGISTERED
+        return claim
+
+    async def lookup(key="thread", scope="scope", response=None):
+        return await coordinator.lookup_request_targets(
+            session_key_kind="thread_header",
+            session_key_value=key,
+            api_key_id=scope,
+            turn_state=None,
+            session_header=None,
+            previous_response_id=response,
+        )
+
+    first = await complete("thread_header", "thread", "a", "resp_a")
+    successor = await complete("internal_unanchored_parallel", "fork", "b", "resp_b", hint="thread")
+    assert (await lookup()).session_id == successor.session_id
+    assert (await lookup(response="resp_a")).session_id == first.session_id
+    assert (await lookup(response="resp_unknown")).session_id == first.session_id
+    assert await lookup(scope="other") is None
+    assert await lookup(key="other") is None
+
+    denied = await coordinator.clear_live_session_response_anchor_if_matches(
+        session_id=first.session_id,
+        api_key_id="scope",
+        instance_id="instance",
+        owner_epoch=first.owner_epoch,
+        response_id="resp_a",
+    )
+    assert denied is not None
+    assert denied.latest_response_id is None
+    assert denied.latest_input_item_count == 3
+    assert denied.latest_input_full_fingerprint == "c" * 64
+    assert denied.latest_pending_tool_calls == {}
+    assert (await lookup()).session_id == successor.session_id

@@ -284,6 +284,8 @@ from app.modules.proxy.helpers import (
 )
 from app.modules.proxy.replay_safety import (
     AccountNeutralReplayProjection,
+    project_codex_replay_input,
+    project_codex_unanchored_input,
     project_responses_input_for_account_neutral_fresh_replay,
     responses_input_suffix_has_response_owned_prefix_settling_output_ids,
     responses_payload_is_account_neutral_fresh_replay,
@@ -662,6 +664,68 @@ def _http_bridge_durable_owner_is_dead(
     owner_instance_is_dead = lookup.owner_instance_id is not None and lookup.owner_instance_id != current_instance
     process_epoch_is_dead = previous_process_epoch is not None and previous_process_epoch != current_process_epoch
     return owner_instance_is_dead or process_epoch_is_dead or not lookup.lease_is_active(now=utcnow())
+
+
+_CODEX_LOCAL_SUMMARY = (
+    "Another language model started to solve this problem and produced a summary of its thinking process. "
+    "You also have access to the state of the tools that were used by that language model."
+)
+
+
+def _local_compaction_input(payload: ResponsesRequest, lookup: DurableBridgeLookup) -> list[JsonValue] | None:
+    """Recognize a local text restart, never a proof of ownership of stored content."""
+    items = payload.input
+    if (
+        payload.previous_response_id is not None
+        or not isinstance(items, list)
+        or lookup.latest_input_item_count is None
+        or not 3 <= len(items) < lookup.latest_input_item_count
+        or not lookup.latest_response_id
+        or not lookup.latest_input_full_fingerprint
+        or lookup.latest_pending_tool_calls != {}
+    ):
+        return None
+
+    # The summary is ordinary user text. Require an independently portable
+    # body, with no assistant output, tool execution or opaque context to move.
+    developer = user = summary = False
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            return None
+        if index == 0 and item.get("type") == "additional_tools":
+            continue
+        role = item.get("role")
+        if role not in ("developer", "user") or item.get("type", "message") != "message":
+            return None
+        content = item.get("content")
+        if isinstance(content, str):
+            texts = [content]
+        elif isinstance(content, list):
+            texts = []
+            for part in content:
+                if (
+                    not isinstance(part, dict)
+                    or part.get("type") != "input_text"
+                    or not isinstance(text := part.get("text"), str)
+                ):
+                    return None
+                texts.append(text)
+        else:
+            return None
+        if role == "developer":
+            developer = True
+        elif (
+            user
+            and len(texts) == 1
+            and texts[0].startswith(_CODEX_LOCAL_SUMMARY)
+            and texts[0][len(_CODEX_LOCAL_SUMMARY) :].strip()
+        ):
+            summary = True
+        else:
+            user = True
+    if not (developer and summary):
+        return None
+    return project_codex_unanchored_input(payload.to_replay_safety_payload())
 
 
 def _http_bridge_payload_is_account_neutral_fresh_replay(payload: ResponsesRequest) -> bool:
@@ -1703,6 +1767,8 @@ class _HTTPBridgeStreamingMixin:
                     client_ip=client_ip,
                 )
             request_state.downstream_turn_state_synthesized = downstream_turn_state_synthesized
+            if codex_session_affinity and not forwarded_request:
+                request_state.logical_thread_key = _codex_backend_identity(headers).thread_selection_key
             request_state.capacity_startup_wait_event = capacity_startup_wait_event
             request_state.capacity_startup_ready_event = capacity_startup_ready_event
             lifecycle = begin_bridge_lifecycle(request_state.api_key_reservation)
@@ -2801,9 +2867,38 @@ class _HTTPBridgeStreamingMixin:
             )
             return _DeadClientAnchorError()
 
+        def codex_handoff_payload() -> ResponsesRequest | None:
+            if (
+                not codex_session_affinity
+                or forwarded_request
+                or rewritten_file_account_id is not None
+                or file_required_preferred_account
+                or durable_full_resend_anchor_count is None
+                or durable_lookup is None
+                or durable_lookup.latest_pending_tool_calls is None
+                or payload.previous_response_id not in (None, durable_lookup.latest_response_id)
+                or _codex_backend_identity(headers).thread_id is None
+            ):
+                return None
+            # The generic guard also refuses unrecognized developer prefixes.
+            # Recheck raw result IDs against the native proof before stripping
+            # any item IDs. A matching raw prefix alone cannot authorize replay.
+            fresh = _http_bridge_payload_without_previous_response_id(payload)
+            items = project_codex_replay_input(
+                fresh.to_replay_safety_payload(),
+                stored_count=durable_full_resend_anchor_count,
+                pending_tool_calls=durable_lookup.latest_pending_tool_calls,
+                hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
+            )
+            return fresh.model_copy(update={"input": items}) if items is not None else None
+
         def owner_unavailable_allows_account_neutral_replay(exc: ProxyResponseError) -> bool:
+            nonlocal durable_full_resend_fresh_payload
             if not _http_bridge_is_previous_response_owner_unavailable(exc):
                 return False
+            if (fresh := codex_handoff_payload()) is not None:
+                durable_full_resend_fresh_payload = fresh
+                return True
             rejection = classify_account_neutral_replay_rejection()
             if rejection is None:
                 return True
@@ -3067,6 +3162,23 @@ class _HTTPBridgeStreamingMixin:
                 if durable_full_resend_requires_bridge_owner:
                     setattr(exc, _HTTP_BRIDGE_OWNER_BOUND_RESEND_ATTR, True)
                 if switch_model_transition_to_account_neutral_fork(exc):
+                    continue
+                if (
+                    codex_session_affinity
+                    and not forwarded_request
+                    and _codex_backend_identity(headers).thread_id is not None
+                    and not file_required_preferred_account
+                    and rewritten_file_account_id is None
+                    and durable_lookup is not None
+                    and durable_full_resend_anchor_reason == "prefix_fingerprint_mismatch"
+                    and _proxy_error_code_message(exc)[0] in _HTTP_BRIDGE_CONTINUITY_OWNER_ERROR_CODES
+                    and (restart_items := _local_compaction_input(payload, durable_lookup)) is not None
+                ):
+                    durable_full_resend_fresh_payload = payload.model_copy(update={"input": restart_items})
+                    switch_to_account_neutral_replay(
+                        event="local_compaction_fresh_resend",
+                        detail="outcome=self_contained_text_restart",
+                    )
                     continue
                 if not owner_unavailable_allows_account_neutral_replay(exc):
                     if await retire_unavailable_continuity_owner(exc):
@@ -4063,6 +4175,14 @@ class _HTTPBridgeStreamingMixin:
             elif client_full_resend_fresh_upstream_request_text is not None:
                 request_state.fresh_upstream_request_text = client_full_resend_fresh_upstream_request_text
                 request_state.fresh_upstream_request_is_retry_safe = True
+        native_resend = None
+        if (
+            durable_lookup is not None
+            and durable_lookup.account_id == session.account.id
+            and (request_state.hard_continuity_anchor or request_state.previous_response_id is not None)
+        ):
+            native_resend = codex_handoff_payload()
+        request_state.bridge_quota_handoff_eligible = native_resend is not None
         initial_handoff_session = session
         initial_handoff_scope_id = ensure_request_scope_id() if original_request_unanchored else None
         if initial_handoff_scope_id is not None:
@@ -4225,6 +4345,7 @@ class _HTTPBridgeStreamingMixin:
                 raise _http_bridge_previous_response_owner_unavailable_error() from exc
             async with session.pending_lock:
                 request_was_enqueued = request_state in session.pending_requests
+                other_requests_pending = any(pending is not request_state for pending in session.pending_requests)
             if _http_bridge_can_replace_retired_gate_session(
                 exc,
                 session=session,
@@ -4469,6 +4590,16 @@ class _HTTPBridgeStreamingMixin:
             verified_stale_anchor_operation_fenced = _http_bridge_verified_stale_anchor_replay_is_operation_fenced(
                 session, request_state
             )
+            quota_rejected_full_resend = (
+                request_state.bridge_quota_rejected
+                and verified_stale_anchor_operation_fenced
+                and not other_requests_pending
+                and not request_state.downstream_visible
+                and request_state.response_event_count == 0
+                and request_state.replay_count == 0
+                and request_state.response_id is None
+                and native_resend is not None
+            )
             is_context_overflow = _http_bridge_is_context_overflow_error(exc)
             should_rollover_after_context_overflow = _http_bridge_should_rollover_after_context_overflow(
                 exc,
@@ -4498,7 +4629,10 @@ class _HTTPBridgeStreamingMixin:
                 and verified_stale_anchor_operation_fenced
                 and request_state.response_event_count == 0
                 and request_state.replay_count == 0
-                and durable_full_resend_allows_account_neutral_replay()
+                and (
+                    durable_full_resend_allows_account_neutral_replay()
+                    or (native_resend is not None and not other_requests_pending)
+                )
             )
             previous_response_rejected_full_resend_without_operation_fence = bool(
                 explicit_previous_response_rejection
@@ -4522,6 +4656,7 @@ class _HTTPBridgeStreamingMixin:
             )
             if (
                 not should_attempt_previous_response_recovery
+                and not quota_rejected_full_resend
                 and not should_rollover_after_context_overflow
                 and not should_attempt_context_overflow_fresh_turn_recovery
             ):
@@ -4589,9 +4724,12 @@ class _HTTPBridgeStreamingMixin:
                     preserve_error=exc,
                 )
                 raise
-            elif previous_response_rejected_full_resend:
-                await capture_verified_stale_anchor_circuit_generation(session)
-                capture_verified_stale_anchor_quarantine_generation(session)
+            elif previous_response_rejected_full_resend or quota_rejected_full_resend:
+                if native_resend is not None:
+                    durable_full_resend_fresh_payload = native_resend
+                if not quota_rejected_full_resend:
+                    await capture_verified_stale_anchor_circuit_generation(session)
+                    capture_verified_stale_anchor_quarantine_generation(session)
                 await reset_previous_response_recovery_operation_spool(session, request_state)
                 await self._reset_http_bridge_session_after_local_terminal_error(
                     session,
@@ -4603,12 +4741,20 @@ class _HTTPBridgeStreamingMixin:
                     # evidence. A client-supplied stale anchor must not
                     # release the active probe lease or alter circuit state.
                     proxy_continuity_loss_detail=(
-                        "previous_response_not_found" if request_state.proxy_injected_previous_response_id else None
+                        "previous_response_not_found"
+                        if not quota_rejected_full_resend and request_state.proxy_injected_previous_response_id
+                        else None
                     ),
                 )
+                if quota_rejected_full_resend:
+                    fresh_replay_excluded_account_ids.add(session.account.id)
                 switch_to_account_neutral_replay(
-                    event="previous_response_recover_fresh_resend",
-                    detail="outcome=stale_anchor_rejected_account_neutral_replay",
+                    event="quota_recover_fresh_resend"
+                    if quota_rejected_full_resend
+                    else "previous_response_recover_fresh_resend",
+                    detail="outcome=quota_rejected"
+                    if quota_rejected_full_resend
+                    else "outcome=stale_anchor_rejected_account_neutral_replay",
                     preserve_operation=True,
                 )
                 recovery_path = "local_previous_response_fresh_replay"
