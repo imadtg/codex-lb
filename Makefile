@@ -208,7 +208,7 @@ migration-check-postgres:
 	uv run codex-lb-db --db-url "$(POSTGRES_TEST_DATABASE_URL)" check
 
 .PHONY: package
-package: frontend-build
+package:
 	uv sync --frozen --no-dev
 	uv run python -c "import app; import app.main; print('import ok')"
 	rm -rf build dist *.egg-info

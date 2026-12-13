@@ -72,6 +72,7 @@
         fileset = lib.fileset.unions [
           ./app
           ./config
+          ./hatch_build.py
           ./LICENSE
           ./README.md
           ./pyproject.toml
@@ -83,6 +84,7 @@
         fileset = lib.fileset.unions [
           ./app/__init__.py
           ./config
+          ./hatch_build.py
           ./LICENSE
           ./README.md
           ./pyproject.toml

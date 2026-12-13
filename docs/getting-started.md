@@ -23,6 +23,8 @@ Open [localhost:2455](http://localhost:2455) → Add account → Done.
 
 Next: point your coding agent at codex-lb — see [Client Setup](client-setup.md).
 
+Installing directly from a Git revision builds the dashboard with Bun and the locked frontend dependencies. Published wheels and source distributions already include it. For an editable development install, run `make frontend-build` separately. See [dashboard packaging](../openspec/specs/release-automation/context.md).
+
 ## Remote setup (bootstrap token)
 
 When accessing the dashboard remotely for the first time, a bootstrap token is required to set the initial password.

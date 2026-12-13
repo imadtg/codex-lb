@@ -144,5 +144,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build]
 artifacts = ["app/static/**"]
 
+[tool.hatch.build.hooks.custom]
+
+[tool.hatch.build.targets.sdist]
+# The sdist carries the compiled dashboard for builds without Bun.
+exclude = ["/frontend"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["app","config"]
