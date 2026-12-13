@@ -1222,6 +1222,236 @@ def _is_one_of(value: JsonValue | None, options: Container[str]) -> bool:
     return isinstance(value, str) and value in options
 
 
+def _codex_metadata_is_valid(metadata: JsonValue) -> bool:
+    if not isinstance(metadata, dict) or not metadata:
+        return False
+    if metadata.keys() - {"turn_id", "create_time", "content_item_kinds", "content_item_metadata"}:
+        return False
+    if "turn_id" in metadata and not _is_nonblank_string(metadata["turn_id"]):
+        return False
+    if "create_time" in metadata:
+        timestamp = metadata["create_time"]
+        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not 0 < timestamp < math.inf:
+            return False
+    kinds = metadata.get("content_item_kinds", [])
+    if not isinstance(kinds, list) or not all(_is_nonblank_string(kind) for kind in kinds):
+        return False
+    details = metadata.get("content_item_metadata", [])
+    if not isinstance(details, list):
+        return False
+    for detail in details:
+        if detail is None or detail == {}:
+            continue
+        if not isinstance(detail, dict) or detail.keys() != {"provenance"}:
+            return False
+        provenance = detail["provenance"]
+        if (
+            not isinstance(provenance, dict)
+            or provenance.keys() - {"type", "hook", "namespace"}
+            or not _is_nonblank_string(provenance.get("type"))
+            or ("hook" in provenance and not isinstance(provenance["hook"], bool))
+            or ("namespace" in provenance and not _is_nonblank_string(provenance["namespace"]))
+        ):
+            return False
+    return True
+
+
+def _codex_tools_are_local(tools: JsonValue) -> bool:
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            return False
+        if tool.get("type") == "namespace":
+            if (
+                tool.keys() - {"type", "name", "description", "tools"}
+                or not _is_nonblank_string(tool.get("name"))
+                or not isinstance(tool.get("description", ""), str)
+            ):
+                return False
+            children = tool.get("tools")
+            if not isinstance(children, list) or not children:
+                return False
+        else:
+            children = [tool]
+        for child in children:
+            if not isinstance(child, dict):
+                return False
+            declaration = dict(child)
+            if child is not tool:
+                # Responses-Lite omits the type on local namespace functions.
+                if declaration.setdefault("type", "function") not in ("function", "custom"):
+                    return False
+            if "defer_loading" in declaration and (
+                declaration.get("type") not in ("function", "custom")
+                or not isinstance(declaration.pop("defer_loading"), bool)
+            ):
+                return False
+            if not _tool_declaration_is_account_neutral(declaration):
+                return False
+    return True
+
+
+def _codex_context_is_valid(item: dict[str, JsonValue]) -> bool:
+    if item.get("type") == "agent_message":
+        if not _is_same_owner_agent_message(item):
+            return False
+        content = cast(list[dict[str, JsonValue]], item["content"])
+        kinds = [part["type"] for part in content]
+        return all(kind == "input_text" for kind in kinds) or kinds == ["input_text", "encrypted_content"]
+    if (
+        item.keys() - {"type", "status", "encrypted_content", "summary"}
+        or item.get("status") not in (None, "completed")
+        or not _is_nonblank_string(item.get("encrypted_content"))
+    ):
+        return False
+    if item.get("type") == "compaction":
+        return "summary" not in item
+    summary = item.get("summary", [])
+    return isinstance(summary, list) and all(
+        isinstance(part, dict)
+        and part.keys() == {"type", "text"}
+        and part.get("type") == "summary_text"
+        and _is_nonblank_string(part.get("text"))
+        for part in summary
+    )
+
+
+def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
+    """Validate a complete native body separately from the provider-neutral contract.
+
+    The returned wire view retains native items. Only the validation view omits
+    fields already checked here, so ordinary payload and tool checks still apply.
+    This does not establish ownership or authorize a new dispatch.
+    """
+    raw = payload.get("input")
+    if not isinstance(raw, list) or not raw:
+        return None
+    checked = dict(payload)
+    if "tools" in checked and not _codex_tools_are_local(checked.pop("tools")):
+        return None
+    if isinstance(reasoning := checked.get("reasoning"), dict) and "context" in reasoning:
+        if reasoning["context"] not in ("auto", "current_turn", "all_turns"):
+            return None
+        checked["reasoning"] = {key: value for key, value in reasoning.items() if key != "context"}
+    if isinstance(metadata := checked.get("client_metadata"), dict):
+        extra = {"session_id", "thread_id", "turn_id"}
+        if any(not _is_nonblank_string(metadata[key]) for key in metadata.keys() & extra):
+            return None
+        checked["client_metadata"] = {key: value for key, value in metadata.items() if key not in extra}
+    if checked.get("stream_options") == {"reasoning_summary_delivery": "sequential_cutoff"}:
+        checked.pop("stream_options")
+
+    wire: list[JsonValue] = []
+    ordinary: list[JsonValue] = []
+    pending: deque[JsonValue] = deque()
+    has_user = False
+    for item in raw:
+        if not isinstance(item, dict) or ("id" in item and not _is_nonblank_string(item["id"])):
+            return None
+        view = dict(item)
+        view.pop("id", None)
+        kind = view.get("type")
+        if "type" in view and not isinstance(kind, str):
+            return None
+        if kind in ("function_call", "custom_tool_call") and "namespace" in view:
+            if not _is_nonblank_string(view.pop("namespace")):
+                return None
+        wire.append(view.copy())
+        if _INTERNAL_CHAT_MESSAGE_METADATA_FIELD in view and not _codex_metadata_is_valid(
+            view.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
+        ):
+            return None
+        if _is_one_of(kind, _TOOL_CALL_TYPES):
+            pending.append(view.get("call_id"))
+        elif _is_one_of(kind, _TOOL_CALL_TYPE_BY_OUTPUT_TYPE):
+            if not pending or pending.popleft() != view.get("call_id"):
+                return None
+        elif pending:
+            return None
+        if kind in ("reasoning", "compaction", "agent_message"):
+            if not _codex_context_is_valid(view):
+                return None
+            continue
+        if kind == "additional_tools":
+            if view.keys() != {"type", "role", "tools"} or view.get("role") != "developer":
+                return None
+            if not _codex_tools_are_local(view["tools"]):
+                return None
+            continue
+        has_user |= view.get("role") == "user"
+        ordinary.append(view)
+    checked["input"] = ordinary
+    if pending or not has_user or not responses_payload_is_account_neutral_fresh_replay(checked):
+        return None
+    return wire
+
+
+def project_codex_replay_input(
+    payload: Mapping[str, JsonValue],
+    *,
+    stored_count: int,
+    pending_tool_calls: Mapping[str, str] | None,
+    hoisted_instruction_positions: Sequence[int] = (),
+) -> list[JsonValue] | None:
+    """Check settlement after the caller has verified the raw stored prefix.
+
+    Validated native context contributes no evidence of a completed response.
+    Preserve raw result IDs during proof and strip them only in the wire view.
+    """
+    wire = project_codex_unanchored_input(payload)
+    if wire is None or not 0 < stored_count < len(wire):
+        return None
+    raw = cast(list[dict[str, JsonValue]], payload["input"])
+    proof: list[JsonValue] = []
+    prefix_size = 0
+    for index, entry in enumerate(cast(list[dict[str, JsonValue]], wire)):
+        kind = entry.get("type")
+        historical = index < stored_count
+        if kind == "reasoning" or (historical and (kind == "compaction" or entry.get("role") == "developer")):
+            continue
+        if (
+            not historical
+            and pending_tool_calls
+            and entry.get("phase") == "commentary"
+            and entry.get("role") == "assistant"
+        ):
+            if len(proof) != prefix_size:
+                return None
+            continue
+        item = dict(entry)
+        if _is_one_of(kind, _TOOL_CALL_TYPE_BY_OUTPUT_TYPE) and "id" in raw[index]:
+            item["id"] = raw[index]["id"]
+        if not historical and _is_one_of(kind, _TOOL_CALL_TYPES) and pending_tool_calls:
+            expected = pending_tool_calls.get(cast(str, item.get("call_id")))
+            if (
+                expected
+                and expected != kind
+                and not _manifest_identity_matches(expected, durable_tool_call_identity(item))
+            ):
+                return None
+        if not historical and item.get("role") == "developer":
+            return None
+        item.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD, None)
+        proof.append(item)
+        if historical:
+            prefix_size += 1
+    if responses_input_suffix_has_response_owned_prefix_settling_output_ids(
+        proof, stored_count=prefix_size, pending_tool_calls=pending_tool_calls
+    ):
+        return None
+    projection = AccountNeutralReplayProjection(
+        input_items=proof,
+        stored_prefix_count=prefix_size,
+        hoisted_instruction_in_suffix=any(pos >= stored_count for pos in hoisted_instruction_positions),
+    )
+    if not responses_replay_projection_retains_required_context(
+        projection, pending_tool_calls=pending_tool_calls, allow_same_owner_agent_messages=True
+    ):
+        return None
+    return wire
+
+
 def responses_payload_is_account_neutral_fresh_replay(payload: Mapping[str, JsonValue]) -> bool:
     """Return whether a full request can move accounts without stored upstream state."""
 

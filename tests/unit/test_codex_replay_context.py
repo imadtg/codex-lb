@@ -1,0 +1,104 @@
+"""Native replay must preserve wire context without weakening general replay."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.modules.proxy.replay_safety import (
+    durable_tool_call_identity,
+    project_codex_replay_input,
+    project_codex_unanchored_input,
+    responses_payload_is_account_neutral_fresh_replay,
+)
+
+pytestmark = pytest.mark.unit
+
+USER = {"role": "user", "content": "Continue"}
+CALL = {"type": "function_call", "id": "fc_1", "call_id": "one", "name": "lookup", "arguments": "{}"}
+OUTPUT = {"type": "function_call_output", "call_id": "one", "output": "result"}
+MANIFEST = {"one": durable_tool_call_identity(CALL)}
+TEXT = {"type": "input_text", "text": "Findings"}
+OPAQUE = {"type": "encrypted_content", "encrypted_content": "ciphertext"}
+AGENT = {"type": "agent_message", "author": "worker", "recipient": "parent", "content": [TEXT, OPAQUE]}
+REASONING = {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque", "summary": []}
+COMMENT = {"role": "assistant", "phase": "commentary", "content": [{"type": "output_text", "text": "Checking"}]}
+COMPACTION = {"type": "compaction", "encrypted_content": "compact"}
+METADATA = "internal_chat_message_metadata_passthrough"
+
+
+def test_native_lite_summary_preserves_local_tools_and_bookkeeping():
+    fixture = Path(__file__).parents[1] / "fixtures/codex_bodies/gpt56_lite_bundle.json"
+    payload = json.loads(fixture.read_text())
+    expected = [{k: v for k, v in item.items() if k != "id"} for item in payload["input"]]
+    assert project_codex_unanchored_input(payload) == expected
+    assert "id" in payload["input"][0]
+    assert not responses_payload_is_account_neutral_fresh_replay({**payload, "input": expected})
+
+
+@pytest.mark.parametrize("delivery", [AGENT, {**AGENT, "content": [TEXT, TEXT]}])
+def test_native_context_recovery_retains_all_parts_in_order(delivery):
+    developer = {"role": "developer", "content": [TEXT], METADATA: {"turn_id": "t", "content_item_kinds": ["text"]}}
+    items = [USER, developer, COMPACTION, REASONING, COMMENT, CALL, OUTPUT, delivery, USER]
+    projected = project_codex_replay_input({"input": items}, stored_count=3, pending_tool_calls=MANIFEST)
+    assert projected == [{k: v for k, v in item.items() if k != "id"} for item in items]
+    assert not responses_payload_is_account_neutral_fresh_replay({"input": projected})
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        [CALL, AGENT],
+        [CALL, AGENT, OUTPUT],
+        [CALL, OUTPUT, OUTPUT],
+        [CALL, {**OUTPUT, "call_id": "two"}],
+        [{**CALL, "arguments": "changed"}, OUTPUT],
+        [CALL, {**CALL, "call_id": "two"}, {**OUTPUT, "call_id": "two"}, OUTPUT],
+        [CALL, OUTPUT, {**AGENT, "content": [OPAQUE]}],
+        [CALL, OUTPUT, {**AGENT, "content": [TEXT, OPAQUE, OPAQUE]}],
+        [CALL, OUTPUT, {**AGENT, "other": "unknown"}],
+        [{**COMMENT, "content": [OPAQUE]}, CALL, OUTPUT],
+    ],
+)
+def test_native_projection_refuses_incomplete_or_opaque_batches(suffix):
+    payload = {"input": [USER, REASONING, *suffix, USER]}
+    assert project_codex_replay_input(payload, stored_count=1, pending_tool_calls=MANIFEST) is None
+
+
+def test_prefix_call_requires_identity_and_raw_result_without_id():
+    items = [USER, CALL, OUTPUT, AGENT]
+    assert project_codex_replay_input({"input": items}, stored_count=2, pending_tool_calls=MANIFEST)
+    for item_id in ("out", 1, None):
+        payload = {"input": [USER, CALL, {**OUTPUT, "id": item_id}, AGENT]}
+        assert project_codex_replay_input(payload, stored_count=2, pending_tool_calls=MANIFEST) is None
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {**REASONING, "status": "in_progress"},
+        {**REASONING, "encrypted_content": ""},
+        {**REASONING, "summary": [{"type": "summary_text", "text": "x", "file_id": "file"}]},
+        {**COMPACTION, "container_id": "abc"},
+        {"type": "item_reference", "id": "ref"},
+        {"type": "input_file", "file_id": "file"},
+        {**USER, METADATA: {"turn_id": "t", "unknown": True}},
+        {**USER, METADATA: {"create_time": float("inf")}},
+        {**USER, METADATA: {"create_time": True}},
+        {**USER, METADATA: {"content_item_metadata": [{"provenance": {"type": "local", "file_id": "bound"}}]}},
+        {**USER, METADATA: {"content_item_metadata": [{"provenance": {"type": "local", "hook": "yes"}}]}},
+        {**USER, "type": []},
+        {
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [{"type": "namespace", "name": "x", "tools": [{"type": "file_search", "name": "f"}]}],
+        },
+    ],
+)
+def test_native_projection_rejects_bound_and_malformed_items(item):
+    assert project_codex_unanchored_input({"input": [item, USER]}) is None
+
+
+@pytest.mark.parametrize("key", ["conversation", "prompt", "previous_response_id", "unknown"])
+def test_native_projection_rejects_unresolved_ownership(key):
+    assert project_codex_unanchored_input({"input": [USER], key: "bound"}) is None
