@@ -361,3 +361,20 @@ async def test_cancelled_background_batch_forces_terminal_settlement(spool_forma
     finally:
         writer.release.set()
         await batcher.close()
+
+
+@pytest.mark.asyncio
+async def test_paced_events_wait_for_explicit_drain_before_deadline() -> None:
+    """Compare write boundaries without depending on a particular timer implementation."""
+    writer = _RecordingWriter(expected_batches=1)
+    batcher = HttpBridgeOperationEventBatcher(writer, max_bytes=1024, batch_size=8, flush_interval_seconds=60)
+    try:
+        for text in ("first", "second"):
+            await _enqueue(batcher, "paced", text)
+            for _ in range(10):
+                await asyncio.sleep(0)
+        assert not writer.batches
+        assert await batcher.flush_pending_operation(operation_id="paced")
+        assert writer.batches == [("paced", ["first", "second"])]
+    finally:
+        await batcher.close()

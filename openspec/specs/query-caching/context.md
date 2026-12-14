@@ -91,3 +91,11 @@ usage_history(window='primary', account_id='acc_1', recorded_at='2026-03-08T11:0
 ```
 
 `latest_by_account("primary")` should return only the later row while still treating both rows as part of the same logical primary window.
+
+## Snapshot generation and SQLite contention
+
+Snapshot claims, publication and failure records compete with the bridge for
+SQLite's single writer. The scheduler queues those short transactions with
+other local writers. The database still checks the producer lease after the
+wait. Collectors run outside the section so a slow dashboard query does not
+reserve the writer. Other processes can still contend for the file.

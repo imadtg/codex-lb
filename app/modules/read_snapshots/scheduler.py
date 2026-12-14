@@ -10,7 +10,7 @@ from time import monotonic
 from app.core.scheduling.leader_election import LeaderElection
 from app.core.scheduling.task_shutdown import stop_task_after_grace
 from app.core.types import JsonValue
-from app.db.session import get_background_session
+from app.db.session import get_background_session, sqlite_writer_section
 from app.modules.read_snapshots.collectors import dashboard_snapshot, report_snapshot
 from app.modules.read_snapshots.keys import REPORT_PRESETS, local_today, resolve_parameters
 from app.modules.read_snapshots.repository import (
@@ -130,7 +130,7 @@ class ReadSnapshotScheduler:
             await self.refresh_one(key, kind, parameters)
 
     async def refresh_one(self, key: str, kind: str, parameters: dict[str, JsonValue]) -> None:
-        async with get_background_session() as session:
+        async with sqlite_writer_section(), get_background_session() as session:
             generation = await SnapshotRepository(session).claim(key, self.leader)
         if generation is None:
             return
@@ -156,7 +156,7 @@ class ReadSnapshotScheduler:
                 if payload.get("range") != expected_range:
                     raise ValueError("report_date_changed_during_refresh")
             interval = DASHBOARD_INTERVAL_SECONDS if kind == "dashboard" else REPORT_INTERVAL_SECONDS
-            async with get_background_session() as session:
+            async with sqlite_writer_section(), get_background_session() as session:
                 published = await SnapshotRepository(session).publish(
                     key,
                     generation,
@@ -175,11 +175,11 @@ class ReadSnapshotScheduler:
             # The caller owns this finalization; it is not a detached task.
             with contextlib.suppress(Exception):
                 async with asyncio.timeout(2):
-                    async with get_background_session() as session:
+                    async with sqlite_writer_section(), get_background_session() as session:
                         await SnapshotRepository(session).failed(key, generation, self.leader, "cancelled")
             raise
         except Exception as exc:
-            async with get_background_session() as session:
+            async with sqlite_writer_section(), get_background_session() as session:
                 await SnapshotRepository(session).failed(key, generation, self.leader, type(exc).__name__)
             logger.exception("Analytical snapshot kind=%s failed; previous payload preserved", kind)
 

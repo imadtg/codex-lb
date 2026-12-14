@@ -894,6 +894,156 @@ def responses_input_suffix_has_response_owned_prefix_settling_output_ids(
     )
 
 
+def responses_untrimmed_suffix_has_same_owner_full_history_context(
+    input_items: list[JsonValue],
+    *,
+    stored_count: int,
+    pending_tool_calls: Mapping[str, str] | None = None,
+) -> bool:
+    """Return whether an untrimmed suffix extending a stored prefix retains prior context.
+
+    Used when codex-lb itself injected ``previous_response_id`` onto an
+    unanchored request and trimmed the matching stored prefix: normal Codex
+    multi-turn histories with mid-conversation developer controls, output
+    annotations, or parallel tool calls can fail the strict account-neutral
+    prefix parser even though the client sent the full history. User-only
+    resends without prior assistant/reasoning/tool-output context still fail
+    closed, suffix tool outputs settling prefix or manifest calls with
+    response-owned ``id`` fields remain rejected, and every pending tool call
+    in ``pending_tool_calls`` must be settled across the prefix and suffix.
+    """
+
+    if stored_count <= 0 or len(input_items) <= stored_count:
+        return False
+    suffix = input_items[stored_count:]
+    has_prior_context = any(
+        isinstance(item, dict)
+        and (
+            (item.get("type") in (None, "message") and item.get("role") == "assistant")
+            or (item.get("type") in _TOOL_CALL_TYPE_BY_OUTPUT_TYPE and not _is_host_automation_heartbeat_input(item))
+            or item.get("type") in {"reasoning", "compaction", "agent_message"}
+        )
+        for item in suffix
+    )
+    if not has_prior_context:
+        return False
+    prefix_pending_calls: dict[str, str] = {}
+    prefix_seen_call_ids: set[str] = set()
+    for item in input_items[:stored_count]:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        call_id = item.get("call_id")
+        if not isinstance(item_type, str) or not _is_nonblank_string(call_id):
+            continue
+        call_id_str = cast(str, call_id)
+        if item_type in _TOOL_CALL_TYPES:
+            prefix_seen_call_ids.add(call_id_str)
+            prefix_pending_calls[call_id_str] = item_type
+        elif (resolved_call_type := _TOOL_CALL_TYPE_BY_OUTPUT_TYPE.get(item_type)) is not None and not (
+            _is_host_automation_heartbeat_input(item)
+        ):
+            if prefix_pending_calls.get(call_id_str) == resolved_call_type:
+                prefix_pending_calls.pop(call_id_str, None)
+    if _suffix_has_response_owned_prefix_settling_output_ids(
+        suffix,
+        prefix_pending=prefix_pending_calls,
+        pending_tool_calls=pending_tool_calls,
+    ):
+        return False
+    if pending_tool_calls is None:
+        # Without a persisted manifest, tool calls/outputs (or reasoning-only
+        # fragments) cannot prove no parallel call was omitted unless a later
+        # completed assistant message closes the tool loop.
+        if prefix_pending_calls:
+            return False
+        retained_assistant_after_tools = False
+        open_suffix_calls: dict[str, str] = {}
+        for item in suffix:
+            if not isinstance(item, dict):
+                continue
+            item_type = item.get("type")
+            if item_type in (None, "message") and item.get("role") == "assistant":
+                if open_suffix_calls:
+                    return False
+                retained_assistant_after_tools = item.get("status") in (None, "completed")
+                continue
+            if not isinstance(item_type, str):
+                continue
+            call_id = item.get("call_id")
+            if item_type in _TOOL_CALL_TYPES:
+                if not _is_nonblank_string(call_id):
+                    return False
+                open_suffix_calls[cast(str, call_id)] = item_type
+                retained_assistant_after_tools = False
+            elif (resolved_call_type := _TOOL_CALL_TYPE_BY_OUTPUT_TYPE.get(item_type)) is not None and not (
+                _is_host_automation_heartbeat_input(item)
+            ):
+                if not _is_nonblank_string(call_id) or open_suffix_calls.get(cast(str, call_id)) != resolved_call_type:
+                    return False
+                open_suffix_calls.pop(cast(str, call_id), None)
+        return retained_assistant_after_tools and not open_suffix_calls
+    expected = {call_id: _manifest_call_type(value) for call_id, value in pending_tool_calls.items()}
+    if prefix_pending_calls:
+        if prefix_pending_calls != expected:
+            return False
+    elif prefix_seen_call_ids & expected.keys():
+        return False
+    pending_in_suffix = dict(prefix_pending_calls)
+    open_manifest_calls: set[str] = {call_id for call_id in prefix_pending_calls if call_id in expected}
+    seen_manifest_calls: dict[str, str] = {}
+    settled_manifest_calls: dict[str, str] = {}
+    for item in suffix:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        if item_type in (None, "message") and item.get("role") == "assistant":
+            if open_manifest_calls:
+                return False
+            continue
+        if not isinstance(item_type, str):
+            continue
+        call_id = item.get("call_id")
+        if not _is_nonblank_string(call_id):
+            if item_type in _TOOL_CALL_TYPES:
+                return False
+            continue
+        call_id_str = cast(str, call_id)
+        if item_type in _TOOL_CALL_TYPES:
+            if call_id_str in expected:
+                if (
+                    prefix_pending_calls
+                    or call_id_str in seen_manifest_calls
+                    or call_id_str in prefix_seen_call_ids
+                    or item.get("status") not in (None, "completed")
+                ):
+                    return False
+                seen_manifest_calls[call_id_str] = item_type
+                open_manifest_calls.add(call_id_str)
+            pending_in_suffix[call_id_str] = item_type
+        elif (resolved_call_type := _TOOL_CALL_TYPE_BY_OUTPUT_TYPE.get(item_type)) is not None and not (
+            _is_host_automation_heartbeat_input(item)
+        ):
+            if pending_in_suffix.get(call_id_str) == resolved_call_type and item.get("status") in (
+                None,
+                "completed",
+                "failed",
+            ):
+                pending_in_suffix.pop(call_id_str, None)
+                if call_id_str in expected:
+                    if call_id_str in settled_manifest_calls:
+                        return False
+                    settled_manifest_calls[call_id_str] = resolved_call_type
+                    open_manifest_calls.discard(call_id_str)
+            elif call_id_str in expected:
+                return False
+    if pending_in_suffix:
+        return False
+    if prefix_pending_calls:
+        return settled_manifest_calls == expected
+    return seen_manifest_calls == expected and settled_manifest_calls == expected
+
+
 def _is_same_owner_agent_message(item: JsonValue) -> bool:
     """Recognize opaque Codex subagent input without claiming account portability."""
     if not isinstance(item, dict) or item.get("type") != "agent_message":
@@ -1317,6 +1467,71 @@ def _codex_context_is_valid(item: dict[str, JsonValue]) -> bool:
     )
 
 
+def _codex_tool_output_proof(item: dict[str, JsonValue]) -> None:
+    """Ignore blank separators only in a copy used for native validation."""
+    parts = item.get("output")
+    if item.get("type") != "custom_tool_call_output" or not isinstance(parts, list):
+        return
+    if not all(
+        isinstance(part, dict)
+        and part.keys() == {"type", "text"}
+        and part.get("type") == "input_text"
+        and isinstance(part.get("text"), str)
+        for part in parts
+    ):
+        return
+    # An empty list still fails the ordinary result validator.
+    item["output"] = [part for part in parts if isinstance(part, dict) and _is_nonblank_string(part.get("text"))]
+
+
+def _codex_trailing_context(item: dict[str, JsonValue]) -> bool:
+    # The complete envelope, including any local tool declarations and
+    # metadata, has already passed project_codex_unanchored_input.
+    if item.get("type") == "additional_tools":
+        return True
+    metadata = item.get(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
+    content = item.get("content")
+    return (
+        item.get("type") in (None, "message")
+        and item.get("status") in (None, "completed")
+        and item.get("phase") is None
+        and isinstance(metadata, dict)
+        and bool(metadata.get("content_item_kinds"))
+        and isinstance(content, list)
+        and all(isinstance(part, dict) and part.get("type") == "input_text" for part in content)
+    )
+
+
+_CODEX_SEARCH_ITEMS = frozenset({"web_search_call", "tool_search_call", "tool_search_output"})
+
+
+def _completed_codex_search(item: dict[str, JsonValue]) -> bool:
+    """Keep only self-contained query records and local tool declarations."""
+    if item.get("status") != "completed":
+        return False
+    if item["type"] == "web_search_call":
+        action = item.get("action")
+        return (
+            item.keys() == {"type", "action", "status"}
+            and isinstance(action, dict)
+            and action.keys() == {"type", "query"}
+            and action["type"] == "search"
+            and _is_nonblank_string(action["query"])
+        )
+    if item.get("execution") != "client" or not _is_nonblank_string(item.get("call_id")):
+        return False
+    fields = {"type", "call_id", "execution", "status"}
+    if item["type"] == "tool_search_output":
+        return item.keys() == fields | {"tools"} and _codex_tools_are_local(item["tools"])
+    arguments = item.get("arguments")
+    return (
+        item.keys() == fields | {"arguments"}
+        and isinstance(arguments, dict)
+        and arguments.keys() == {"query"}
+        and _is_nonblank_string(arguments["query"])
+    )
+
+
 def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
     """Validate a complete native body separately from the provider-neutral contract.
 
@@ -1345,6 +1560,8 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
     wire: list[JsonValue] = []
     ordinary: list[JsonValue] = []
     pending: deque[JsonValue] = deque()
+    search_id: str | None = None
+    call_ids: set[str] = set()
     has_user = False
     for item in raw:
         if not isinstance(item, dict) or ("id" in item and not _is_nonblank_string(item["id"])):
@@ -1362,6 +1579,23 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
             view.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
         ):
             return None
+        if search_id is not None and kind != "tool_search_output":
+            return None
+        if _is_one_of(kind, _TOOL_CALL_TYPES) or kind == "tool_search_call":
+            call_id = view.get("call_id")
+            if not isinstance(call_id, str) or call_id in call_ids:
+                return None
+            call_ids.add(call_id)
+        if _is_one_of(kind, _CODEX_SEARCH_ITEMS):
+            if pending or not _completed_codex_search(view):
+                return None
+            if kind == "tool_search_call":
+                search_id = cast(str, view["call_id"])
+            elif kind == "tool_search_output":
+                if view["call_id"] != search_id:
+                    return None
+                search_id = None
+            continue
         if _is_one_of(kind, _TOOL_CALL_TYPES):
             pending.append(view.get("call_id"))
         elif _is_one_of(kind, _TOOL_CALL_TYPE_BY_OUTPUT_TYPE):
@@ -1379,11 +1613,46 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
             if not _codex_tools_are_local(view["tools"]):
                 return None
             continue
+        _codex_tool_output_proof(view)
         has_user |= view.get("role") == "user"
         ordinary.append(view)
     checked["input"] = ordinary
-    if pending or not has_user or not responses_payload_is_account_neutral_fresh_replay(checked):
+    if (
+        search_id is not None
+        or pending
+        or not has_user
+        or not responses_payload_is_account_neutral_fresh_replay(checked)
+    ):
         return None
+    return wire
+
+
+def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
+    """Require a complete user/assistant exchange followed by a fresh user turn.
+
+    The native validator checks the whole envelope and ordered tool pairs.
+    A summary plus a continuation alone cannot establish a portable transcript.
+    """
+    wire = project_codex_unanchored_input(payload)
+    if not wire or not isinstance(wire[-1], dict) or wire[-1].get("role") != "user":
+        return None
+    # A completed turn must directly precede the follow-up. A much older
+    # answer cannot prove a subsequent compaction or tool turn is complete.
+    if len(wire) < 3:
+        return None
+    answer = wire[-2]
+    if not isinstance(answer, dict) or not _is_retained_response_message(answer) or answer.get("phase") == "commentary":
+        return None
+    if not any(
+        isinstance(item, dict) and item.get("role") == "user" and item.get("type") in (None, "message")
+        for item in wire[:-2]
+    ):
+        return None
+    # Plain histories with provider bookkeeping must still go through the
+    # existing account-neutral projection, which removes private reasoning.
+    if not any(isinstance(item, dict) and item.get("type") == "compaction" for item in wire):
+        if not responses_payload_is_account_neutral_fresh_replay(payload):
+            return None
     return wire
 
 
@@ -1405,9 +1674,14 @@ def project_codex_replay_input(
     raw = cast(list[dict[str, JsonValue]], payload["input"])
     proof: list[JsonValue] = []
     prefix_size = 0
+    repeated: set[str] = set()
+    settled: set[str] = set()
     for index, entry in enumerate(cast(list[dict[str, JsonValue]], wire)):
         kind = entry.get("type")
         historical = index < stored_count
+        if _is_one_of(kind, _CODEX_SEARCH_ITEMS):
+            # A completed search contributes no evidence of answer or settlement.
+            continue
         if kind == "reasoning" or (historical and (kind == "compaction" or entry.get("role") == "developer")):
             continue
         if (
@@ -1420,17 +1694,25 @@ def project_codex_replay_input(
                 return None
             continue
         item = dict(entry)
-        if _is_one_of(kind, _TOOL_CALL_TYPE_BY_OUTPUT_TYPE) and "id" in raw[index]:
-            item["id"] = raw[index]["id"]
+        _codex_tool_output_proof(item)
+        call_id = cast(str, item.get("call_id"))
         if not historical and _is_one_of(kind, _TOOL_CALL_TYPES) and pending_tool_calls:
-            expected = pending_tool_calls.get(cast(str, item.get("call_id")))
-            if (
-                expected
-                and expected != kind
-                and not _manifest_identity_matches(expected, durable_tool_call_identity(item))
-            ):
-                return None
+            expected = pending_tool_calls.get(call_id)
+            if expected and expected != kind:
+                if not _manifest_identity_matches(expected, durable_tool_call_identity(item)):
+                    return None
+                repeated.add(call_id)
+        if _is_one_of(kind, _TOOL_CALL_TYPE_BY_OUTPUT_TYPE):
+            if call_id in repeated:
+                # A verified call repeated in the suffix owns this result.
+                # A prefix-only call or a legacy type-only manifest cannot
+                # authorize the removal of a response-owned result ID.
+                settled.add(call_id)
+            elif "id" in raw[index]:
+                item["id"] = raw[index]["id"]
         if not historical and item.get("role") == "developer":
+            if pending_tool_calls and settled == pending_tool_calls.keys() and _codex_trailing_context(item):
+                continue
             return None
         item.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD, None)
         proof.append(item)

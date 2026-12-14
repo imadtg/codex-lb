@@ -159,6 +159,20 @@ def _fingerprint_input_items(items: Sequence[JsonValue]) -> str:
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _input_prefix_fingerprints(items: Sequence[JsonValue]) -> list[tuple[int, str]]:
+    """Hash each proper prefix like _fingerprint_input_items, in one pass."""
+    digest = sha256(b"[")
+    prefixes = []
+    for count, item in enumerate(items[:-1], 1):
+        if count > 1:
+            digest.update(b",")
+        digest.update(json.dumps(item, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode())
+        prefix = digest.copy()
+        prefix.update(b"]")
+        prefixes.append((count, prefix.hexdigest()))
+    return prefixes
+
+
 def _input_part_is_image(part: JsonValue) -> bool:
     return is_json_mapping(part) and part.get("type") == "input_image"
 

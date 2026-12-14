@@ -287,7 +287,7 @@ from app.modules.proxy._service.streaming.helpers import (
 )
 from app.modules.proxy._service.streaming.helpers import _settle_background_ack as _settle_bg_ack
 from app.modules.proxy._service.streaming.protocol import _StreamingServiceProtocol
-from app.modules.proxy._service.streaming.retry import _StreamingRetryMixin
+from app.modules.proxy._service.streaming.retry import _is_quota_exhaustion, _StreamingRetryMixin
 from app.modules.proxy._service.support import (
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
     _REQUEST_TRANSPORT_WEBSOCKET,  # noqa: F401
@@ -726,8 +726,13 @@ class _StreamingMixin(_StreamingRetryMixin):
                             _facade()._SECURITY_WORK_AUTHORIZATION_REQUIRED_CODE,
                             upstream_error,
                         )
-                    if allow_retry and _facade()._should_retry_stream_error(code, error_message):
-                        raise _RetryableStreamError(code, upstream_error, exclude_account=True)
+                    quota_rejected = _is_quota_exhaustion(code, error_message)
+                    quota_has_owner = quota_rejected and tool_call_response_id_from_payload(first_payload) is not None
+                    if not quota_has_owner and (
+                        (allow_retry and _facade()._should_retry_stream_error(code, error_message))
+                        or (settlement.allow_quota_retry and not first_is_local and quota_rejected)
+                    ):
+                        raise _RetryableStreamError(code, upstream_error, exclude_account=True, is_local=first_is_local)
                 terminal_stream_error = _TerminalStreamError(error_code or code, upstream_error)
                 if allow_retry:
                     _facade().logger.info(

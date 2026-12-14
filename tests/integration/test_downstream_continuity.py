@@ -1,0 +1,583 @@
+"""Public-route probes shared with the upstream comparison runner."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from sqlalchemy import select
+
+import app.core.clients.proxy as core_proxy
+import app.modules.proxy.service as proxy
+from app.core.clients.proxy import ProxyResponseError
+from app.core.clients.proxy_websocket import UPSTREAM_WEBSOCKET_TRANSPORT_FAILURE_DETAIL
+from app.core.errors import openai_error
+from app.db.models import ApiKeyUsageReservation, HttpBridgeSessionRecord
+from app.db.session import SessionLocal
+from app.dependencies import get_proxy_service_for_app
+from app.modules.proxy._service import support as proxy_support
+from app.modules.proxy._service.http_bridge import quarantine
+from app.modules.proxy.durable_bridge_repository import durable_bridge_api_key_scope, durable_bridge_hash
+from app.modules.proxy.load_balancer import CONTINUITY_OWNER_UNAVAILABLE, AccountSelection
+from tests.integration.test_http_bridge_invalid_encrypted_content import _install
+from tests.integration.test_http_promotion_accounting import _key
+from tests.integration.test_http_responses_bridge import (
+    _cleanup_http_bridge_sessions,  # noqa: F401 -- autouse fixture
+    _client_reporting_committed_stream_failures,
+    _ClosingBridgeUpstreamWebSocket,
+    _ClosingInterruptedCustomToolUpstreamWebSocket,
+    _DeniesAnchoredTurnUpstreamWebSocket,
+    _FakeBridgeUpstreamWebSocket,
+    _import_account,
+    _install_bridge_settings,
+    _promotion_history,
+)
+from tests.integration.test_proxy_transient_retry import _extract_events, _sse_event, _success_sse_event
+
+pytestmark = pytest.mark.integration
+NATIVE = "/backend-api/codex/responses"
+HEADERS = {"session_id": "downstream-check", "user-agent": "codex_exec/0.153.4"}
+
+
+async def _post(client, items, **extra):
+    body = {"model": "gpt-5.4", "instructions": "Answer briefly.", "stream": True, "input": items, **extra}
+    return await client.post(NATIVE, headers=HEADERS, json=body)
+
+
+def _completed(response):
+    assert response.status_code == 200
+    events = _extract_events(response.text.splitlines())
+    assert events and events[-1]["type"] == "response.completed"
+    return events[-1]["response"]
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["injected", "client"])
+async def test_dead_anchor(async_client, app_instance, monkeypatch, explicit):
+    first = _DeniesAnchoredTurnUpstreamWebSocket("resp_old")
+    fresh = _DeniesAnchoredTurnUpstreamWebSocket("resp_new")
+    owner, _, accounts = await _install(async_client, monkeypatch, [first, fresh], "anchor")
+
+    async def same_owner(self, deadline, **kwargs):
+        return AccountSelection(account=owner, error_message=None, error_code=None)
+
+    monkeypatch.setattr(proxy.ProxyService, "_select_account_with_budget", same_owner)
+    service = get_proxy_service_for_app(app_instance)
+    prefix = [
+        {"role": "user", "content": "Start."},
+        {"type": "custom_tool_call", "call_id": "one", "name": "lookup", "input": "item"},
+        {"type": "custom_tool_call_output", "call_id": "one", "output": "result"},
+    ]
+    async with _client_reporting_committed_stream_failures(app_instance) as client:
+        prior = _completed(await _post(client, prefix))
+        assert await service.drain_persistence_tasks(timeout_seconds=5)
+        history = [
+            *prefix,
+            {"type": "custom_tool_call", "call_id": "two", "name": "lookup", "input": "other"},
+            {"type": "custom_tool_call_output", "call_id": "two", "output": "second result"},
+            {"role": "user", "content": "Continue."},
+        ]
+        if explicit:
+            async with service._http_bridge_lock:
+                session = next(iter(service._http_bridge_sessions.values()))
+            quarantine._quarantine_http_bridge_session(
+                service, session, reason=quarantine._HTTP_BRIDGE_QUARANTINE_POISONED_ANCHOR_REASON
+            )
+            response = await _post(client, "delta", previous_response_id=prior["id"])
+            assert all(
+                json.loads(text).get("previous_response_id") == prior["id"]
+                for text in first.sent_text[1:] + fresh.sent_text
+            )
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "bridge_previous_response_not_found"
+            return
+        response = await _post(client, history)
+    assert len(first.sent_text) == 2
+    assert json.loads(first.sent_text[1])["previous_response_id"] == prior["id"]
+    assert _completed(response)["id"] == "resp_new_1"
+    assert accounts == [owner.chatgpt_account_id] * 2
+    assert len(fresh.sent_text) == 1
+    replay = json.loads(fresh.sent_text[0])
+    assert "previous_response_id" not in replay
+    assert replay["input"] == history
+
+
+async def test_completed_output_sent_once(async_client, monkeypatch):
+    socket = _FakeBridgeUpstreamWebSocket()
+    await _install(async_client, monkeypatch, [socket], "dedup")
+    prefix = [{"role": "user", "content": "Hello."}]
+    prior = _completed(await _post(async_client, prefix))
+    next_turn = {"role": "user", "content": "Next."}
+    _completed(await _post(async_client, [*prefix, *prior["output"], next_turn]))
+    sent = json.loads(socket.sent_text[1])
+    assert sent["previous_response_id"] == prior["id"]
+    assert sent["input"] == [next_turn]
+
+
+async def test_retiring_bridge_reports_failure(async_client, app_instance, monkeypatch):
+    sockets = [_FakeBridgeUpstreamWebSocket(), _FakeBridgeUpstreamWebSocket()]
+    await _install(async_client, monkeypatch, sockets, "retiring")
+    service = get_proxy_service_for_app(app_instance)
+    submit = service._submit_http_bridge_request
+
+    async def retire(session, **kwargs):
+        session.upstream_control.reconnect_requested = True
+        session.upstream_control.retire_after_drain = True
+        session.closed = True
+        async with service._http_bridge_lock:
+            service._http_bridge_sessions.pop(session.key, None)
+        return await submit(session, **kwargs)
+
+    prefix = [{"role": "user", "content": "Start."}]
+    async with _client_reporting_committed_stream_failures(app_instance) as client:
+        _completed(await _post(client, prefix))
+        monkeypatch.setattr(service, "_submit_http_bridge_request", retire)
+        response = await _post(client, [*prefix, "steer"])
+    assert sum(len(socket.sent_text) for socket in sockets) == 1
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_unavailable"
+
+
+@pytest.mark.parametrize("path", [NATIVE, "/v1/responses"], ids=["native", "v1"])
+@pytest.mark.parametrize(
+    ("exhausted", "compacted", "sticky"),
+    [(0, True, True), (1, True, True), (1, True, False), (1, False, False), (3, False, False)],
+    ids=["no-quota-error", "sticky-summary", "summary", "plain", "fourth-account"],
+)
+async def test_oversized_history_on_quota(async_client, monkeypatch, path, exhausted, compacted, sticky):
+    """Scale down the real size gate. Keep real account selection and HTTP routing."""
+    _install_bridge_settings(monkeypatch, enabled=True)
+    monkeypatch.setattr(core_proxy, "MAX_SSE_EVENT_BYTES", 3 * 1024**2)
+    for index in range(exhausted + 1):
+        await _import_account(async_client, f"large_{index}", f"large-{index}@example.com")
+    history = _promotion_history("x" * (1024**2 + 1))
+    if compacted:
+        history.insert(1, {"type": "compaction", "encrypted_content": "oversize-summary"})
+    attempts = []
+    inputs = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        attempts.append(account_id)
+        inputs.append(payload.input)
+        if len(attempts) <= exhausted:
+            raise ProxyResponseError(
+                429, openai_error("usage_limit_reached", "Window exhausted"), failure_phase="status"
+            )
+        yield _success_sse_event("resp_large")
+
+    async def unexpected_bridge(*args, **kwargs):
+        pytest.fail("oversized request reached the bridge")
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    monkeypatch.setattr(proxy, "connect_responses_websocket", unexpected_bridge)
+    body = {"model": "gpt-5.4", "instructions": "Continue.", "stream": True, "input": history}
+    response = await async_client.post(path, headers=HEADERS if sticky else {}, json=body)
+    assert attempts and len(set(attempts)) == len(attempts)
+    if compacted:
+        assert inputs[0][1] == history[1]
+    assert all(items == inputs[0] for items in inputs)
+    assert len(attempts) == exhausted + 1
+    assert _completed(response)["id"] == "resp_large"
+
+
+@pytest.mark.parametrize("path", [NATIVE, "/v1/responses"], ids=["native", "v1"])
+@pytest.mark.parametrize("delivery", ["status", "sse"])
+async def test_forced_http_compaction_quota_walk(async_client, monkeypatch, path, delivery):
+    _install_bridge_settings(monkeypatch, enabled=False)
+    for i in range(6):
+        await _import_account(async_client, f"walk_{i}", f"walk-{i}@example.com")
+    history = _promotion_history()
+    history[1:1] = [
+        {"type": "compaction", "encrypted_content": "retained-summary"},
+        {"type": "reasoning", "encrypted_content": "retained-thought", "summary": []},
+        {"type": "function_call", "call_id": "call", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "call", "output": "saved"},
+    ]
+    seen = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        seen.append((account_id, payload.input))
+        if len(seen) < 6:
+            error = openai_error("quota_exceeded", "Quota exhausted")
+            if delivery == "status":
+                raise ProxyResponseError(429, error, failure_phase="status")
+            yield _sse_event({"type": "response.failed", "response": error})
+            return
+        yield _success_sse_event("resp_walk")
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    body = {"model": "gpt-5.4", "instructions": "Continue.", "stream": True, "input": history}
+    response = await async_client.post(path, headers=HEADERS, json=body)
+    assert len(seen) == len({account for account, _ in seen}) == 6
+    assert all(items == seen[0][1] for _, items in seen)
+    assert seen[0][1][1:5] == history[1:5]
+    assert _completed(response)["id"] == "resp_walk"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "delta",
+        "orphan",
+        "accepted",
+        "disabled",
+        "unknown",
+        "ambiguous",
+        "burst",
+        "top-id",
+        "nested-id",
+        "unfinished",
+        "late-compaction",
+    ],
+)
+async def test_compacted_history_replay_guards(async_client, monkeypatch, case):
+    _install_bridge_settings(monkeypatch, enabled=False)
+    for i in range(2):
+        await _import_account(async_client, f"guard_{i}", f"guard-{i}@example.com")
+    history = _promotion_history()
+    history.insert(1, {"type": "compaction", "encrypted_content": "opaque"})
+    if case == "delta":
+        history = [history[1], history[-1]]
+    elif case == "orphan":
+        history.insert(-1, {"type": "function_call_output", "call_id": "orphan", "output": "saved"})
+    elif case == "unknown":
+        history.insert(-1, {"type": "unrecognized_resource", "resource": "bound"})
+    elif case == "unfinished":
+        history.insert(-1, {"role": "assistant", "phase": "commentary", "content": "Working."})
+    elif case == "late-compaction":
+        history.insert(-1, history.pop(1))
+    elif case == "disabled":
+        monkeypatch.setattr(proxy.get_settings(), "deterministic_failover_enabled", False)
+    attempts = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        attempts.append(account_id)
+        if case in ("top-id", "nested-id"):
+            frame = {"type": "response.failed", "response": openai_error("usage_limit_reached", "Spent")}
+            if case == "top-id":
+                frame["response_id"] = "resp_accepted"
+            else:
+                frame["response"]["id"] = "resp_accepted"
+            yield _sse_event(frame)
+            return
+        if case == "accepted":
+            yield _sse_event({"type": "response.created", "response": {"id": "resp_accepted"}})
+            yield _sse_event({"type": "response.failed", "response": openai_error("usage_limit_reached", "Spent")})
+            return
+        code = "rate_limit_exceeded" if case == "burst" else "usage_limit_reached"
+        raise ProxyResponseError(
+            429, openai_error(code, "Rejected"), failure_phase="read" if case == "ambiguous" else "status"
+        )
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    response = await _post(async_client, history)
+    assert attempts and len(set(attempts)) == 1
+    assert "response.completed" not in response.text
+
+
+@pytest.mark.parametrize(
+    "case", ["historical", "current", "runtime", "changed-call", "blank-only", "bound-part", "changed-prefix"]
+)
+async def test_native_split_tool_result_on_owner_loss(async_client, app_instance, monkeypatch, case):
+    first = _ClosingInterruptedCustomToolUpstreamWebSocket()
+    fresh = _FakeBridgeUpstreamWebSocket("resp_spare")
+    owner, spare, connected = await _install(async_client, monkeypatch, [first, fresh], "split")
+    headers = {**HEADERS, "thread-id": "split-thread"}
+    parts = [{"type": "input_text", "text": text} for text in ("start", "\n", "finish")]
+    history = [
+        {"type": "additional_tools", "role": "developer", "tools": [{"type": "function", "name": "lookup"}]},
+        {"role": "developer", "content": [{"type": "input_text", "text": "Instructions"}]},
+        {"role": "user", "content": "Start"},
+    ]
+    if case == "historical":
+        history.extend(
+            [
+                {"type": "custom_tool_call", "call_id": "old", "name": "lookup", "input": "test"},
+                {"type": "custom_tool_call_output", "call_id": "old", "output": parts},
+            ]
+        )
+
+    async def send(items):
+        return await async_client.post(
+            NATIVE,
+            headers=headers,
+            json={"model": "gpt-6.3-astra", "instructions": "Continue.", "input": items, "stream": True},
+        )
+
+    prior = await send(history)
+    call = next(e["item"] for e in _extract_events(prior.text.splitlines()) if e["type"] == "response.output_item.done")
+    service = get_proxy_service_for_app(app_instance)
+    assert await service.drain_persistence_tasks(timeout_seconds=5)
+
+    async def select(self, deadline, **kwargs):
+        if kwargs.get("preferred_account_id") == owner.id:
+            return AccountSelection(
+                account=None, error_message="Owner blocked", error_code=CONTINUITY_OWNER_UNAVAILABLE
+            )
+        return AccountSelection(account=spare, error_message=None, error_code=None)
+
+    monkeypatch.setattr(proxy.ProxyService, "_select_account_with_budget", select)
+    if case == "changed-call":
+        call["input"] = "different"
+    if case == "changed-prefix":
+        history[-1]["content"] = "different"
+    if case == "blank-only":
+        parts = parts[1:2]
+    if case == "bound-part":
+        parts[1]["file_id"] = "file_hidden"
+    result = {
+        "type": "custom_tool_call_output",
+        "call_id": call["call_id"],
+        "output": "done" if case == "historical" else parts,
+    }
+    items = [*history, call, result]
+    if case == "runtime":
+        result["id"] = "result_1"
+        items.extend(
+            [
+                {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": "Process finished."}],
+                    "internal_chat_message_metadata_passthrough": {
+                        "turn_id": "t",
+                        "content_item_kinds": ["exec.command_sessions"],
+                    },
+                },
+                {"role": "user", "content": "Continue."},
+            ]
+        )
+    response = await send(items)
+    if case in ("changed-call", "blank-only", "bound-part", "changed-prefix"):
+        assert response.status_code in (502, 503)
+        assert not fresh.sent_text
+        return
+    assert _completed(response)["id"] == "resp_spare_1"
+    assert connected == [owner.chatgpt_account_id, spare.chatgpt_account_id]
+    wire = json.loads(fresh.sent_text[0])
+    assert "previous_response_id" not in wire
+    assert wire["input"] == [{k: v for k, v in x.items() if k != "id"} for x in items]
+
+
+@pytest.mark.parametrize("delivery", ["status", "sse"])
+@pytest.mark.parametrize("success", [True, False], ids=["success", "exhausted"])
+async def test_quota_walk_respects_key_scope_and_settles_once(
+    async_client, app_instance, monkeypatch, delivery, success
+):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    accounts = [await _import_account(async_client, f"key_{i}", f"key-{i}@example.com") for i in range(5)]
+    key = await _key(async_client, "quota", policy="always_http")
+    scoped = await async_client.patch(f"/api/api-keys/{key['id']}", json={"assignedAccountIds": accounts[:4]})
+    assert scoped.status_code == 200
+    history = _promotion_history()
+    history.insert(1, {"type": "compaction", "encrypted_content": "summary"})
+    seen = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        assert kwargs["upstream_stream_transport_override"] == "http"
+        seen.append(account_id)
+        if success and len(seen) == 4:
+            yield _success_sse_event("resp_scope")
+            return
+        error = openai_error("usage_limit_reached", "Window exhausted")
+        if delivery == "status":
+            raise ProxyResponseError(429, error, failure_phase="status")
+        yield _sse_event({"type": "response.failed", "response": error})
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    response = await async_client.post(
+        "/v1/responses",
+        headers={**HEADERS, "Authorization": f"Bearer {key['key']}"},
+        json={"model": "gpt-5.4", "input": history, "stream": True},
+    )
+    assert len(seen) == 4
+    assert set(seen) == {f"key_{i}" for i in range(4)}
+    if success:
+        assert _completed(response)["id"] == "resp_scope"
+    else:
+        assert "usage_limit_reached" in response.text
+        assert "response.completed" not in response.text
+    assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=5)
+    async with SessionLocal() as session:
+        reservation = (await session.execute(select(ApiKeyUsageReservation))).scalar_one()
+        assert reservation.api_key_id == key["id"]
+        if success:
+            assert (reservation.input_tokens, reservation.output_tokens) == (1, 1)
+        else:
+            assert reservation.status == "released"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "portable",
+        "search",
+        "transport",
+        "changed",
+        "other-key",
+        "ambiguous",
+        "pending",
+        "file",
+        "anchor",
+        "token",
+        "no-ledger",
+        "lookup-error",
+    ],
+)
+async def test_internal_branch_after_owner_loss(async_client, app_instance, monkeypatch, case):
+    prior = _ClosingBridgeUpstreamWebSocket("resp_prior")
+    fresh = _FakeBridgeUpstreamWebSocket("resp_fresh")
+    owner, spare, _ = await _install(async_client, monkeypatch, [prior, fresh], "branch")
+    service = get_proxy_service_for_app(app_instance)
+    headers = {**HEADERS, "thread-id": "branch"}
+    body = {"model": "gpt-5.4", "instructions": "Continue.", "stream": True}
+
+    async def send(items):
+        response = await async_client.post(NATIVE, headers=headers, json={**body, "input": items})
+        assert await service.drain_persistence_tasks(timeout_seconds=10)
+        return response
+
+    initial = await send([{"role": "user", "content": "Original task"}])
+    answer = _completed(initial)
+    prefix = [{"role": "user", "content": "Summarized task"}]
+    # Model-isolated branch written by a previous process, with no local alias.
+    async with SessionLocal() as session:
+        for i in range(2 if case == "ambiguous" else 1):
+            key = f"branch-{i}"
+            calls = {"unsettled": "function_call"} if case == "pending" else {}
+            session.add(
+                HttpBridgeSessionRecord(
+                    session_key_kind="internal_model_parallel",
+                    session_key_value=key,
+                    session_key_hash=durable_bridge_hash(key),
+                    api_key_scope=durable_bridge_api_key_scope("other" if case == "other-key" else None),
+                    account_id=owner.id,
+                    latest_response_id="resp_branch",
+                    latest_input_item_count=len(prefix),
+                    latest_input_full_fingerprint=proxy._fingerprint_input_items(prefix),
+                    latest_pending_tool_calls_json=json.dumps({"response_id": "resp_branch", "calls": calls}),
+                )
+            )
+        await session.commit()
+
+    async def select_account(self, deadline, **kwargs):
+        if kwargs.get("preferred_account_id") == owner.id:
+            return AccountSelection(
+                account=None, error_message="Owner blocked", error_code=CONTINUITY_OWNER_UNAVAILABLE
+            )
+        return AccountSelection(account=spare, error_message=None, error_code=None)
+
+    monkeypatch.setattr(proxy.ProxyService, "_select_account_with_budget", select_account)
+    raw_calls = []
+
+    async def fail_connect(*args, **kwargs):
+        raise ProxyResponseError(
+            502,
+            openai_error("upstream_unavailable", "Connect failed"),
+            failure_phase="connect",
+            failure_detail=UPSTREAM_WEBSOCKET_TRANSPORT_FAILURE_DETAIL,
+        )
+
+    async def raw(*args, **kwargs):
+        raw_calls.append(1)
+        yield _success_sse_event("resp_raw")
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    followup = {"role": "user", "content": "Continue."}
+    if case == "transport":
+        monkeypatch.setattr(proxy, "connect_responses_websocket", fail_connect)
+    elif case == "changed":
+        prefix[0]["content"] += "!"
+    elif case == "token":
+        headers["x-codex-turn-state"] = initial.headers["x-codex-turn-state"]
+    elif case == "anchor":
+        body["previous_response_id"] = answer["id"]
+    elif case == "file":
+        followup["content"] = [{"type": "input_file", "file_id": "file_bound"}]
+    elif case == "lookup-error":
+
+        async def unavailable(**kwargs):
+            raise TimeoutError()
+
+        monkeypatch.setattr(service._durable_bridge, "lookup_completed_history", unavailable, raising=False)
+    elif case == "no-ledger":
+        monkeypatch.setattr(service._durable_bridge, "record_operation", None)
+    history = [*prefix, {"type": "reasoning", "encrypted_content": "opaque"}, *answer["output"], followup]
+    if case == "search":
+        history[2:2] = [
+            {
+                "type": "tool_search_call",
+                "call_id": "s",
+                "status": "completed",
+                "execution": "client",
+                "arguments": {"query": "docs"},
+            },
+            {"type": "tool_search_output", "call_id": "s", "status": "completed", "execution": "client", "tools": []},
+            {"type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "docs"}},
+        ]
+    try:
+        response = await send(history)
+    finally:
+        if case == "transport":
+            proxy_support.clear_upstream_websocket_transport_failure()
+    assert not raw_calls
+    if case in ("portable", "search"):
+        assert _completed(response)["id"] == "resp_fresh_1"
+        wire = json.loads(fresh.sent_text[0])
+        assert wire["input"] == history and "previous_response_id" not in wire
+    else:
+        assert not fresh.sent_text and len(prior.sent_text) == 1
+        assert response.status_code in (400, 404, 502, 503), response.text
+        if case == "lookup-error":
+            assert response.status_code == 502 and response.json()["error"]["code"] == "upstream_unavailable"
+        if case == "no-ledger":
+            assert "bridge_continuity_persistence_failed" in response.text
+
+
+@pytest.mark.parametrize("phase", ["final_answer", "commentary", "no-user"])
+async def test_native_model_switch_instructions(async_client, app_instance, monkeypatch, phase):
+    first = _ClosingBridgeUpstreamWebSocket("resp_first")
+    fresh = _FakeBridgeUpstreamWebSocket("resp_new")
+    owner, spare, _ = await _install(async_client, monkeypatch, [first, fresh], "switch")
+    headers = {**HEADERS, "thread-id": "switch"}
+
+    async def send(model, items):
+        response = await async_client.post(
+            NATIVE,
+            headers=headers,
+            json={"model": model, "input": items, "instructions": "Continue.", "stream": True},
+        )
+        assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+        return response
+
+    prefix = [{"role": "user", "content": "Start"}]
+    initial = _completed(await send("gpt-5.1", prefix))
+
+    async def select_account(self, deadline, **kwargs):
+        if kwargs.get("preferred_account_id") == owner.id:
+            return AccountSelection(
+                account=None, error_message="Owner blocked", error_code=CONTINUITY_OWNER_UNAVAILABLE
+            )
+        return AccountSelection(account=spare, error_message=None, error_code=None)
+
+    monkeypatch.setattr(proxy.ProxyService, "_select_account_with_budget", select_account)
+    updates = [
+        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
+        for text in ("Model changed", "Collaboration mode", "Orchestration", "Runtime")
+    ]
+    result = {
+        **initial["output"][0],
+        "phase": "commentary" if phase == "commentary" else "final_answer",
+        "status": "completed",
+    }
+    history = [*prefix, result, *updates, {"role": "user", "content": "Continue."}]
+    if phase == "no-user":
+        history.pop()
+    response = await send("gpt-5.4", history)
+    if phase != "final_answer":
+        assert response.status_code in (502, 503) and not fresh.sent_text
+        return
+    assert _completed(response)["id"] == "resp_new_1"
+    wire = json.loads(fresh.sent_text[0])
+    # The Responses parser lifts plain developer messages into instructions.
+    assert wire["instructions"].splitlines() == ["Continue.", *(item["content"][0]["text"] for item in updates)]
+    assert wire["input"] == [*prefix, result, history[-1]] and "previous_response_id" not in wire

@@ -10,7 +10,7 @@ from enum import StrEnum
 from hashlib import sha256
 from typing import Any, cast
 
-from sqlalchemy import Row, and_, case, delete, exists, func, or_, select, text, true, update
+from sqlalchemy import Row, and_, case, delete, exists, func, or_, select, text, true, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -180,6 +180,14 @@ def _decode_pending_tool_calls(response_id: str | None, value: str | None) -> di
 
 
 @dataclass(frozen=True, slots=True)
+class CompletedHistory:
+    """Evidence for validating client input, deliberately without routing or anchor data."""
+
+    input_count: int
+    pending_tool_calls: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
 class DurableBridgeSessionSnapshot:
     id: str
     session_key_kind: str
@@ -307,6 +315,33 @@ class DurableBridgeClaimSupersededError(RuntimeError):
 class DurableBridgeRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def unique_completed_history(
+        self, *, api_key_scope: str, prefixes: Sequence[tuple[int, str]]
+    ) -> CompletedHistory | None:
+        row = HttpBridgeSessionRecord
+        statement = select(
+            row.latest_input_item_count, row.latest_response_id, row.latest_pending_tool_calls_json
+        ).where(
+            row.api_key_scope == api_key_scope,
+            row.session_key_kind.in_(("internal_unanchored_parallel", "internal_model_parallel")),
+            row.account_id.is_not(None),
+            row.continuity_abandoned_at.is_(None),
+            row.latest_response_id.is_not(None),
+        )
+        match = None
+        # Two binds per prefix. Stay under SQLite's legacy parameter limit.
+        for start in range(0, len(prefixes), 400):
+            keys = tuple_(row.latest_input_item_count, row.latest_input_full_fingerprint)
+            result = await self._session.execute(statement.where(keys.in_(prefixes[start : start + 400])).limit(2))
+            for count, response_id, manifest in result:
+                if match is not None or not count or not response_id:
+                    return None
+                calls = _decode_pending_tool_calls(response_id, manifest)
+                if calls is None:
+                    return None
+                match = CompletedHistory(count, calls)
+        return match
 
     async def _commit_writer_section(self) -> None:
         async with sqlite_writer_section():

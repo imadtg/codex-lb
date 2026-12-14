@@ -428,6 +428,12 @@ async def _fail_http_bridge_owner_unavailable_after_probe(
             )
 
     async def settle_pending_owner_unavailable() -> None:
+        if getattr(request_state, "preserve_upstream_terminal_on_retry_failure", False):
+            async with session.pending_lock:
+                if request_state in session.pending_requests:
+                    session.pending_requests.remove(request_state)
+                    if _http_bridge_request_counts_against_queue(request_state):
+                        session.queued_request_count = max(0, session.queued_request_count - 1)
         # The reconnect failure is a proxy-owned continuity loss, not an
         # upstream stream failure. Settle the detached requests with the
         # stable owner-unavailable contract before the generic close path
@@ -3261,6 +3267,26 @@ def _http_bridge_retiring_on_detach(session: "_HTTPBridgeSession") -> bool:
     return _http_bridge_session_retiring_with_visible_requests(session)
 
 
+def _detach_http_bridge_session_retiring_locked(
+    service: Any,
+    key: "_HTTPBridgeSessionKey",
+    *,
+    expected_session: "_HTTPBridgeSession",
+) -> tuple["_HTTPBridgeSession | None", bool]:
+    """Detach ``expected_session`` under ``_http_bridge_lock`` using live retirement state."""
+    retiring_with_visible_requests = _http_bridge_retiring_on_detach(expected_session)
+    if retiring_with_visible_requests and not expected_session.upstream_control.reconnect_requested:
+        expected_session.upstream_control.reconnect_requested = True
+    detached = service._detach_http_bridge_session_locked(
+        key,
+        expected_session=expected_session,
+        mark_closed=not retiring_with_visible_requests,
+    )
+    if detached is not None and not retiring_with_visible_requests:
+        detached.closed = True
+    return detached, retiring_with_visible_requests
+
+
 def _http_bridge_payload_looks_like_full_resend(payload: ResponsesRequest) -> bool:
     input_value = payload.input
     if isinstance(input_value, str):
@@ -5136,6 +5162,7 @@ for _helper_name in (
     "_http_bridge_session_has_visible_requests",
     "_http_bridge_session_retiring_with_visible_requests",
     "_http_bridge_retiring_on_detach",
+    "_detach_http_bridge_session_retiring_locked",
     "_http_bridge_payload_looks_like_full_resend",
     "_preferred_http_bridge_reconnect_turn_state",
     "_http_bridge_reconnect_turn_state",

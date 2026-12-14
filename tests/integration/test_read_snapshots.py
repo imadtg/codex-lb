@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select, update
 from app.core.scheduling.leader_election import LeaderElection
 from app.core.types import JsonValue
 from app.core.utils.time import utcnow
+from app.db import session as db_session
 from app.db.models import ReadSnapshot, SchedulerLeader
 from app.db.session import SessionLocal
 from app.modules.dashboard.service import DashboardService
@@ -797,5 +798,55 @@ async def test_successful_early_refresh_preserves_analytical_readiness(
             )
             assert len(rows) == 4
             assert all(row.published_generation == 2 for row in rows)
+    finally:
+        assert await worker.stop()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_generation_waits_for_sqlite_writer_and_releases_during_collection(db_setup, monkeypatch):
+    async with SessionLocal() as session:
+        if session.get_bind().dialect.name != "sqlite" or session.get_bind().url.database == ":memory:":
+            pytest.skip("File-backed SQLite only")
+    worker = ReadSnapshotScheduler()
+    assert await worker.leader.try_acquire()
+    key = await _register()
+    writer = asyncio.Lock()
+    monkeypatch.setattr(db_session, "_sqlite_writer_lock", writer)
+    phases = []
+    fence = SnapshotRepository._fence
+
+    async def check_fence(self, leader):
+        phases.append(("write", writer.locked()))
+        return await fence(self, leader)
+
+    async def collect(session):
+        phases.append(("collect", writer.locked()))
+        return {"value": "saved"}
+
+    monkeypatch.setattr(SnapshotRepository, "_fence", check_fence)
+    monkeypatch.setattr(scheduler_module, "dashboard_snapshot", collect)
+    try:
+        async with writer:
+            task = asyncio.create_task(worker.refresh_one(key, "dashboard", {}))
+            try:
+                await asyncio.sleep(0)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            assert task.cancelled()
+            assert not phases
+        await worker.refresh_one(key, "dashboard", {})
+        assert phases == [("write", True), ("collect", False), ("write", True)]
+        assert (await _read(key)).generation == 1
+        phases.clear()
+
+        async def fail(session):
+            phases.append(("collect", writer.locked()))
+            raise RuntimeError("collector failure")
+
+        monkeypatch.setattr(scheduler_module, "dashboard_snapshot", fail)
+        await worker.refresh_one(key, "dashboard", {})
+        assert phases == [("write", True), ("collect", False), ("write", True)]
+        assert (await _read(key)).payload == {"value": "saved"}
     finally:
         assert await worker.stop()

@@ -249,3 +249,36 @@ def test_lookup_field_rename_fails_here() -> None:
     # fail here rather than silently degrade every refusal to one reason.
     lookup = replace(_matching_lookup(), latest_input_item_count=None)
     assert _anchor_rejection(_full_resend_payload(), lookup) == "anchor_metadata_missing"
+
+
+def test_raw_prefix_digests_match_complete_input_fingerprints() -> None:
+    from app.modules.proxy._service.response_create import _input_prefix_fingerprints
+
+    items: list[JsonValue] = [{"z": "é", "a": [True, None]}, *_STORED_ITEMS, _FRESH_ITEM]
+    assert _input_prefix_fingerprints(items) == [
+        (count, _fingerprint_input_items(items[:count])) for count in range(1, len(items))
+    ]
+
+
+def test_portable_operation_scopes_only_explicit_cache_keys() -> None:
+    def identity(scope="key1", thread="thread1", cache="a", explicit=False):
+        return http_bridge_streaming_module._portable_history_operation_fingerprint(
+            request_text='{"input":"hello","prompt_cache_key":"' + cache + '"}',
+            api_key_scope=scope,
+            client_scope=thread,
+            preserve_prompt_cache_key=explicit,
+        )
+
+    assert identity() == identity(cache="b")
+    assert (
+        len(
+            {
+                identity(),
+                identity(scope="key2"),
+                identity(thread="thread2"),
+                identity(explicit=True),
+                identity(explicit=True, cache="b"),
+            }
+        )
+        == 5
+    )

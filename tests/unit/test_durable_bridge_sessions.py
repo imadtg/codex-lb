@@ -3930,3 +3930,60 @@ async def test_completed_model_fork_hint_is_scoped_and_does_not_override_explici
     assert denied.latest_input_full_fingerprint == "c" * 64
     assert denied.latest_pending_tool_calls == {}
     assert (await lookup()).session_id == successor.session_id
+
+
+@pytest.mark.asyncio
+async def test_completed_history_is_unique_across_chunks_and_scoped(
+    async_session_factory: Callable[[], AsyncSession], coordinator: DurableBridgeSessionCoordinator
+) -> None:
+    def branch(key: str, **overrides: object) -> HttpBridgeSessionRecord:
+        values = {
+            "session_key_kind": "internal_model_parallel",
+            "session_key_value": key,
+            "session_key_hash": durable_bridge_hash(key),
+            "api_key_scope": "scope",
+            "account_id": "old",
+            "state": HttpBridgeSessionState.CLOSED,
+            "latest_input_item_count": 1,
+            "latest_input_full_fingerprint": "first",
+            "latest_response_id": "resp_ok",
+            "latest_pending_tool_calls_json": '{"response_id":"resp_ok","calls":{}}',
+        }
+        return HttpBridgeSessionRecord(**(values | overrides))
+
+    prefixes = [(1, "first"), *[(i, "unrelated") for i in range(2, 401)], (401, "last")]
+
+    async def lookup():
+        return await coordinator.lookup_completed_history(api_key_id="scope", prefixes=prefixes)
+
+    async with async_session_factory() as session:
+        session.add_all(
+            [
+                branch("other", api_key_scope="other"),
+                branch("ordinary", session_key_kind="thread_header"),
+                branch("detached", account_id=None),
+                branch("retired", continuity_abandoned_at=utcnow()),
+                branch("incomplete", latest_response_id=None),
+                branch("wrong-count", latest_input_item_count=2),
+            ]
+        )
+        await session.commit()
+        assert await lookup() is None
+        match = branch("match", latest_response_id="resp_changed")
+        session.add(match)
+        await session.commit()
+        assert await lookup() is None
+        match.latest_response_id = "resp_ok"
+        await session.commit()
+        evidence = await lookup()
+        assert evidence and evidence.input_count == 1 and evidence.pending_tool_calls == {}
+        session.add(
+            branch(
+                "duplicate",
+                session_key_kind="internal_unanchored_parallel",
+                latest_input_item_count=401,
+                latest_input_full_fingerprint="last",
+            )
+        )
+        await session.commit()
+        assert await lookup() is None

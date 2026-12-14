@@ -102,3 +102,77 @@ def test_native_projection_rejects_bound_and_malformed_items(item):
 @pytest.mark.parametrize("key", ["conversation", "prompt", "previous_response_id", "unknown"])
 def test_native_projection_rejects_unresolved_ownership(key):
     assert project_codex_unanchored_input({"input": [USER], key: "bound"}) is None
+
+
+def test_native_runtime_update_requires_complete_repeated_manifest():
+    context = {
+        "role": "developer",
+        "content": [TEXT],
+        METADATA: {"turn_id": "t", "content_item_kinds": ["exec.command_sessions"]},
+    }
+    result = {**OUTPUT, "id": "out_1"}
+    items = [USER, CALL, result, context, USER]
+    assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls=MANIFEST) == [
+        USER,
+        {k: v for k, v in CALL.items() if k != "id"},
+        OUTPUT,
+        context,
+        USER,
+    ]
+    for manifest in ({"one": "function_call"}, {**MANIFEST, "two": "function_call"}, None):
+        assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls=manifest) is None
+    for suffix in (
+        [CALL, context, result],
+        [CALL, result, {"role": "developer", "content": [TEXT]}],
+        [CALL, result, {**context, "content": [{"type": "input_image", "image_url": "https://example.org/image"}]}],
+        [CALL, result, {**context, METADATA: {"turn_id": "t", "content_item_kinds": [None]}}],
+    ):
+        assert (
+            project_codex_replay_input({"input": [USER, *suffix, USER]}, stored_count=1, pending_tool_calls=MANIFEST)
+            is None
+        )
+
+
+SEARCH = {
+    "type": "tool_search_call",
+    "call_id": "s",
+    "execution": "client",
+    "arguments": {"query": "docs"},
+    "status": "completed",
+}
+FOUND = {"type": "tool_search_output", "call_id": "s", "execution": "client", "tools": [], "status": "completed"}
+WEB = {"type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "docs"}}
+ANSWER = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}
+
+
+def test_native_search_requires_a_separate_answer():
+    items = [USER, {**SEARCH, "id": "ts_1"}, FOUND, WEB, ANSWER, USER]
+    assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) == [
+        USER,
+        SEARCH,
+        FOUND,
+        WEB,
+        ANSWER,
+        USER,
+    ]
+    assert project_codex_replay_input({"input": [USER, WEB, USER]}, stored_count=1, pending_tool_calls={}) is None
+    assert not responses_payload_is_account_neutral_fresh_replay({"input": items})
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [SEARCH],
+        [FOUND],
+        [SEARCH, {**FOUND, "call_id": "other"}],
+        [SEARCH, WEB, FOUND],
+        [SEARCH, FOUND, SEARCH, FOUND],
+        [{**WEB, "status": "in_progress"}],
+        [{**WEB, "action": {"type": "search", "query": "docs", "file_id": "file_bound"}}],
+        [{**SEARCH, "arguments": {"container_id": "bound"}}, FOUND],
+        [SEARCH, {**FOUND, "tools": [{"type": "file_search", "vector_store_ids": ["bound"]}]}],
+        [SEARCH, FOUND, {**CALL, "call_id": "s"}, {**OUTPUT, "call_id": "s"}],
+    ],
+)
+def test_native_search_refuses_unverified_state(records):
+    assert project_codex_unanchored_input({"input": [USER, *records, ANSWER, USER]}) is None

@@ -85,6 +85,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _await_task_deferring_cancellation,
     _bind_http_bridge_proxy_injected_anchor,
     _capture_http_bridge_denied_anchor_fence,
+    _detach_http_bridge_session_retiring_locked,
     _effective_http_bridge_idle_ttl_seconds,
     _http_bridge_abandonment_may_settle_circuit,
     _http_bridge_continuity_bound_without_safe_replay,
@@ -199,6 +200,7 @@ from app.modules.proxy._service.observability import (
 from app.modules.proxy._service.observability import (
     record_http_bridge_routing,
 )
+from app.modules.proxy._service.response_create import _input_prefix_fingerprints
 from app.modules.proxy._service.support import (
     _ACCOUNT_SELECTION_RECOVERY_HEARTBEAT_SECONDS,
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
@@ -218,6 +220,7 @@ from app.modules.proxy._service.support import (
     _signal_propagated_capacity_startup_ready,
     _signal_propagated_capacity_startup_wait,
     _signal_propagated_responses_service_cleanup_ready,
+    _trim_replayed_completed_output_prefix,
     _ttft_event_visible_at,
     _WebSocketRequestState,
     configured_upstream_stream_transport,
@@ -262,11 +265,13 @@ from app.modules.proxy.affinity import (
     _AffinityPolicy,
     _codex_backend_identity,
     _extract_model_class,
+    _is_synthesized_turn_state,
     _prompt_cache_key_from_request_model,
     _request_allows_bare_session_cap_spillover,
     _sticky_key_for_responses_request,
     _sticky_key_from_session_header,
     _sticky_key_from_turn_state_header,
+    _turn_state_header_present,
 )
 from app.modules.proxy.affinity_observation import AffinityObservation
 from app.modules.proxy.api_key_usage import estimate_api_key_request_usage
@@ -277,7 +282,11 @@ from app.modules.proxy.continuity import (
     without_http_bridge_session_affinity_headers,
 )
 from app.modules.proxy.durable_bridge_coordinator import DurableBridgeLookup
-from app.modules.proxy.durable_bridge_repository import durable_bridge_hash
+from app.modules.proxy.durable_bridge_repository import (
+    durable_bridge_api_key_scope,
+    durable_bridge_hash,
+    durable_bridge_operation_fingerprint,
+)
 from app.modules.proxy.durable_bridge_runtime import http_bridge_owner_process_epoch
 from app.modules.proxy.helpers import (
     _normalize_error_code,
@@ -291,6 +300,7 @@ from app.modules.proxy.replay_safety import (
     responses_payload_is_account_neutral_fresh_replay,
     responses_replay_projection_retains_required_context,
     responses_suffix_has_response_owned_prefix_settling_output_ids,
+    responses_untrimmed_suffix_has_same_owner_full_history_context,
 )
 from app.modules.proxy.request_policy import (
     client_reasoning_effort_for_log,
@@ -666,10 +676,47 @@ def _http_bridge_durable_owner_is_dead(
     return owner_instance_is_dead or process_epoch_is_dead or not lookup.lease_is_active(now=utcnow())
 
 
+def _model_switch_instructions_have_context(payload: ResponsesRequest, stored_count: int) -> bool:
+    """The parser lifts plain instructions and records their positions in the remaining input."""
+    items = payload.input
+    positions = [pos for pos in payload._codex_lb_hoisted_instruction_positions if pos >= stored_count]
+    if not positions:
+        return True
+    if not isinstance(items, list) or len(items) < stored_count + 2 or any(pos != len(items) - 1 for pos in positions):
+        return False
+    answer, followup = items[-2:]
+    return (
+        isinstance(answer, dict)
+        and answer.get("role") == "assistant"
+        and answer.get("phase") == "final_answer"
+        and answer.get("status") in (None, "completed")
+        and isinstance(followup, dict)
+        and followup.get("role") == "user"
+    )
+
+
 _CODEX_LOCAL_SUMMARY = (
     "Another language model started to solve this problem and produced a summary of its thinking process. "
     "You also have access to the state of the tools that were used by that language model."
 )
+
+
+def _portable_history_operation_fingerprint(
+    *,
+    request_text: str,
+    api_key_scope: str,
+    client_scope: str | None,
+    preserve_prompt_cache_key: bool,
+) -> str:
+    frame = cast(dict[str, JsonValue], json.loads(request_text))
+    if not preserve_prompt_cache_key:
+        # Derived cache keys are process-local locality, not execution identity.
+        frame.pop("prompt_cache_key", None)
+    identity = {"kind": "portable_history_v1", "client_scope": client_scope, "request": frame}
+    return durable_bridge_operation_fingerprint(
+        api_key_scope=api_key_scope,
+        request_text=json.dumps(identity, ensure_ascii=True, separators=(",", ":"), sort_keys=True),
+    )
 
 
 def _local_compaction_input(payload: ResponsesRequest, lookup: DurableBridgeLookup) -> list[JsonValue] | None:
@@ -840,6 +887,27 @@ def _http_bridge_capacity_wait_plan(
     return bounded_wait_seconds, account_capacity_wait_seconds, message
 
 
+def _http_bridge_request_state_is_clean_pre_submit(
+    request_state: _WebSocketRequestState,
+    *,
+    request_was_enqueued: bool,
+) -> bool:
+    return (
+        not request_was_enqueued
+        and request_state.request_text is not None
+        and request_state.event_queue is not None
+        and request_state.response_id is None
+        and request_state.response_event_count == 0
+        and request_state.last_downstream_sequence_number is None
+        and not request_state.downstream_visible
+        and not request_state.awaiting_response_created
+        and request_state.response_create_gate is None
+        and not request_state.response_create_gate_acquired
+        and not request_state.operation_dispatched
+        and not request_state.recovery_attempt_dispatched
+    )
+
+
 def _http_bridge_can_replace_retired_gate_session(
     exc: ProxyResponseError,
     *,
@@ -861,16 +929,35 @@ def _http_bridge_can_replace_retired_gate_session(
         code == "response_create_gate_timeout"
         and session.closed
         and session.key.strength == "hard"
-        and not request_was_enqueued
-        and request_state.request_text is not None
-        and request_state.event_queue is not None
-        and request_state.response_id is None
-        and request_state.response_event_count == 0
-        and request_state.last_downstream_sequence_number is None
-        and not request_state.downstream_visible
-        and not request_state.awaiting_response_created
-        and request_state.response_create_gate is None
-        and not request_state.response_create_gate_acquired
+        and _http_bridge_request_state_is_clean_pre_submit(
+            request_state,
+            request_was_enqueued=request_was_enqueued,
+        )
+    )
+
+
+def _http_bridge_can_replace_retiring_pre_submit_session(
+    exc: ProxyResponseError,
+    *,
+    session: "_HTTPBridgeSession",
+    request_state: _WebSocketRequestState,
+    request_was_enqueued: bool,
+) -> bool:
+    # A concurrent turn cancellation can mark a hard-affinity session
+    # ``retire_after_drain`` or ``closed`` right after a mid-turn steer
+    # checked it out and before the steer was enqueued or sent. That local
+    # pre-dispatch refusal is unambiguous to replay on a fresh replacement
+    # session while preserving account affinity.
+    code, _message = _proxy_error_code_message(exc)
+    return (
+        code == "upstream_unavailable"
+        and exc.local_pre_dispatch_refusal
+        and (session.upstream_control.retire_after_drain or session.closed)
+        and session.key.strength == "hard"
+        and _http_bridge_request_state_is_clean_pre_submit(
+            request_state,
+            request_was_enqueued=request_was_enqueued,
+        )
     )
 
 
@@ -1336,6 +1423,15 @@ class _HTTPBridgeStreamingMixin:
         capacity_startup_ready_event: asyncio.Event | None = None,
     ) -> AsyncIterator[str]:
         dashboard_settings = await _service_get_settings_cache().get()
+        fallback_synthesized_turn_state = (
+            downstream_turn_state
+            if (
+                downstream_turn_state_synthesized
+                if downstream_turn_state_synthesized is not None
+                else (not forwarded_request and not _turn_state_header_present(headers))
+            )
+            else None
+        )
         runtime_config = _http_bridge_runtime_config(dashboard_settings, _service_get_settings())
         bridge_configured_enabled = runtime_config.enabled
         if http_bridge_active is False:
@@ -1454,6 +1550,7 @@ class _HTTPBridgeStreamingMixin:
                 rewritten_file_account_id=rewritten_file_account_id,
                 file_account_resolution_complete=True,
                 upstream_stream_transport_override=force_upstream_stream_transport,
+                synthesized_turn_state=fallback_synthesized_turn_state,
                 client_ip=client_ip,
                 enforce_openai_sdk_contract=enforce_openai_sdk_contract,
                 **retry_kwargs,
@@ -1647,6 +1744,7 @@ class _HTTPBridgeStreamingMixin:
             rewritten_file_account_id=rewritten_file_account_id,
             file_account_resolution_complete=True,
             upstream_stream_transport_override="http",
+            synthesized_turn_state=fallback_synthesized_turn_state,
             client_ip=client_ip,
             enforce_openai_sdk_contract=enforce_openai_sdk_contract,
         )
@@ -1741,6 +1839,7 @@ class _HTTPBridgeStreamingMixin:
             return lifecycle
 
         durable_full_resend_requires_bridge_owner = False
+        portable_history_fingerprint: str | None = None
 
         def prepare_bridge_request(
             request_payload: ResponsesRequest,
@@ -1775,6 +1874,7 @@ class _HTTPBridgeStreamingMixin:
             request_state.deferred_account_error_backoffs = lifecycle.pending_backoffs
             request_state.deferred_account_backoff_tracker = deferred_account_backoff_tracker
             request_state.deferred_account_backoff_lifecycle = lifecycle
+            request_state.portable_history_fingerprint = portable_history_fingerprint
             request_state.durable_owner_dead = dead_owner_anchor
             request_state.durable_owner_bound_full_resend = durable_full_resend_requires_bridge_owner
             return request_state, text_data
@@ -1792,7 +1892,8 @@ class _HTTPBridgeStreamingMixin:
             lifecycle.settlement_confirmed = True
             await self._drain_deferred_account_error_backoffs(lifecycle.pending_backoffs)
 
-        incoming_turn_state_header = _sticky_key_from_turn_state_header(headers) if not forwarded_request else None
+        raw_incoming_turn_state_header = _sticky_key_from_turn_state_header(headers)
+        incoming_turn_state_header = raw_incoming_turn_state_header if not forwarded_request else None
         incoming_session_header = _sticky_key_from_session_header(headers) if not forwarded_request else None
         if downstream_turn_state_synthesized is None:
             # Single owner of origin-side provenance: a turn-state minted for
@@ -1813,6 +1914,11 @@ class _HTTPBridgeStreamingMixin:
                         downstream_turn_state,
                         api_key.id if api_key is not None else None,
                     )
+        synthesized_turn_state = (
+            downstream_turn_state
+            if downstream_turn_state_synthesized and (forwarded_request or incoming_turn_state_header is None)
+            else None
+        )
         explicit_prompt_cache_key = _prompt_cache_key_from_request_model(payload)
         affinity = _sticky_key_for_responses_request(
             payload,
@@ -1822,6 +1928,7 @@ class _HTTPBridgeStreamingMixin:
             openai_cache_affinity_max_age_seconds=dashboard_settings.openai_cache_affinity_max_age_seconds,
             sticky_threads_enabled=dashboard_settings.sticky_threads_enabled,
             api_key=api_key,
+            synthesized_turn_state=synthesized_turn_state,
         )
         inbound_affinity_observation = AffinityObservation.from_policy(affinity)
         _maybe_log_proxy_request_shape(
@@ -1911,6 +2018,7 @@ class _HTTPBridgeStreamingMixin:
         durable_full_resend_raw_response_owned_rejection = False
         durable_full_resend_proof = _verify_durable_full_resend(payload, durable_lookup)
         durable_full_resend_fresh_bridge_proof: _VerifiedDurableFullResend | None = None
+        same_owner_quarantined_resend_requires_bridge_owner = False
         force_local_recovery_creation = False
         projected_client_history_checkpoint = False
         payload_looks_like_full_resend = _http_bridge_payload_looks_like_full_resend(payload)
@@ -2039,6 +2147,12 @@ class _HTTPBridgeStreamingMixin:
             durable_lookup
             if durable_lookup is not None and not _http_bridge_models_compatible(durable_lookup.model, payload.model)
             else None
+        )
+        incomplete_model_switch = (
+            durable_model_transition_lookup is not None
+            and codex_session_affinity
+            and durable_full_resend_anchor_count is not None
+            and not _model_switch_instructions_have_context(payload, durable_full_resend_anchor_count)
         )
         durable_model_transition_requires_owner = durable_model_transition_lookup is not None and (
             payload.previous_response_id is not None
@@ -2169,12 +2283,24 @@ class _HTTPBridgeStreamingMixin:
                 if durable_full_resend_proof is not None and durable_full_resend_proof.matches(payload, durable_lookup)
                 else None
             )
+            replay_safety_input_items = payload.replay_safety_input()
+            same_owner_quarantined_full_history = (
+                durable_anchor_trimmable
+                and durable_full_resend_anchor_count is not None
+                and isinstance(replay_safety_input_items, list)
+                and responses_untrimmed_suffix_has_same_owner_full_history_context(
+                    cast(list[JsonValue], replay_safety_input_items),
+                    stored_count=durable_full_resend_anchor_count,
+                    pending_tool_calls=durable_lookup.latest_pending_tool_calls,
+                )
+            )
             if (
                 payload_looks_like_full_resend
                 and payload.previous_response_id is None
                 and not payload.conversation
                 and not durable_full_resend_has_safe_fresh_context
                 and durable_full_resend_matched_proof is None
+                and not same_owner_quarantined_full_history
                 and durable_lookup.latest_response_id is not None
                 and (fresh_reattach_anchor_quarantined or fresh_reattach_anchor_tombstoned)
             ):
@@ -2201,7 +2327,11 @@ class _HTTPBridgeStreamingMixin:
                 )
             if (
                 payload_looks_like_full_resend
-                and (durable_full_resend_has_safe_fresh_context or durable_full_resend_matched_proof is not None)
+                and (
+                    durable_full_resend_has_safe_fresh_context
+                    or durable_full_resend_matched_proof is not None
+                    or same_owner_quarantined_full_history
+                )
                 and (fresh_reattach_anchor_quarantined or fresh_reattach_anchor_tombstoned)
             ):
                 # The previous attach on this key proved silent/wedged
@@ -2224,6 +2354,8 @@ class _HTTPBridgeStreamingMixin:
                 fresh_reattach_anchor_suppressed_quarantined = True
                 if durable_full_resend_matched_proof is not None:
                     durable_full_resend_fresh_bridge_proof = durable_full_resend_matched_proof
+                elif not durable_full_resend_has_safe_fresh_context and same_owner_quarantined_full_history:
+                    same_owner_quarantined_resend_requires_bridge_owner = True
                 _log_http_bridge_event(
                     "fresh_reattach_anchor_skipped_quarantined",
                     bridge_session_key,
@@ -2382,12 +2514,14 @@ class _HTTPBridgeStreamingMixin:
             else request_state.preferred_account_id
         )
         durable_full_resend_requires_bridge_owner = (
-            durable_full_resend_proof is not None and durable_full_resend_is_account_neutral is not True
-        )
+            durable_full_resend_proof is not None or same_owner_quarantined_resend_requires_bridge_owner
+        ) and durable_full_resend_is_account_neutral is not True
         request_state.durable_owner_bound_full_resend = durable_full_resend_requires_bridge_owner
         durable_proof_owner_account_id = (
             durable_full_resend_proof.owner_account_id
             if durable_full_resend_requires_bridge_owner and durable_full_resend_proof is not None
+            else durable_lookup.account_id
+            if durable_full_resend_requires_bridge_owner and durable_lookup is not None
             else None
         )
         if (
@@ -2471,8 +2605,45 @@ class _HTTPBridgeStreamingMixin:
             and durable_model_transition_lookup.account_id is None
             and not durable_model_transition_lookup.continuity_abandoned
         )
+        owner_miss_continuation = request_state.previous_response_id is not None
+        if (
+            request_state.previous_response_id is None
+            and raw_incoming_turn_state_header is not None
+            and raw_incoming_turn_state_header != synthesized_turn_state
+            and _is_synthesized_turn_state(raw_incoming_turn_state_header)
+        ):
+            # The API may have resolved a live alias absent from durable lookup.
+            # Direct service callers must resolve that same registered owner.
+            turn_state_owner_account_id = payload._codex_lb_turn_state_owner_account_id
+            payload_is_account_neutral = _http_bridge_payload_is_account_neutral_fresh_replay(payload)
+            if not payload._codex_lb_turn_state_owner_lookup_completed and request_state.preferred_account_id is None:
+                if not forwarded_request and payload_is_account_neutral:
+                    # Non-forwarded requests already queried the durable turn-state
+                    # alias in ``_resolve_http_bridge_durable_targets``. Check the
+                    # live in-memory alias index without issuing a second DB read.
+                    api_key_id = api_key.id if api_key is not None else None
+                    async with self._http_bridge_lock:
+                        live_key = self._http_bridge_turn_state_index.get((raw_incoming_turn_state_header, api_key_id))
+                        live_session = self._http_bridge_sessions.get(live_key) if live_key is not None else None
+                        live_account = getattr(live_session, "account", None)
+                        live_account_id = getattr(live_account, "id", None)
+                        if isinstance(live_account_id, str) and live_account_id.strip():
+                            turn_state_owner_account_id = live_account_id
+                else:
+                    turn_state_owner_account_id = await self._resolve_compact_turn_state_owner(
+                        turn_state=raw_incoming_turn_state_header,
+                        api_key=api_key,
+                        fail_on_missing=False,
+                    )
+            request_state.preferred_account_id = resolve_required_account_id(
+                ("bridge", request_state.preferred_account_id),
+                ("registered turn state", turn_state_owner_account_id),
+            )
+            # Echoed placeholders can precede any upstream dispatch. A
+            # complete account-neutral body needs no missing owner recovered.
+            owner_miss_continuation = rewritten_file_account_id is None and not payload_is_account_neutral
         required_continuity_owner_missing = (
-            (request_state.previous_response_id is not None and request_state.preferred_account_id is None)
+            (owner_miss_continuation and request_state.preferred_account_id is None)
             or durable_owner_missing
             or model_transition_owner_missing
         )
@@ -2488,6 +2659,41 @@ class _HTTPBridgeStreamingMixin:
             and request_state.preferred_account_id == continuity_preferred_account_id
         )
         file_required_preferred_account = rewritten_file_account_id is not None
+        owner_miss_fallback_account_id: str | None = None
+        if (
+            required_continuity_owner_missing
+            and owner_miss_continuation
+            and request_state.preferred_account_id is None
+            and rewritten_file_account_id is None
+            and not durable_owner_missing
+            and not model_transition_owner_missing
+            and (
+                not _turn_state_header_present(headers)
+                or (
+                    raw_incoming_turn_state_header is not None
+                    and _is_synthesized_turn_state(raw_incoming_turn_state_header)
+                )
+            )
+        ):
+            selection_account_ids = (
+                api_key.assigned_account_ids
+                if api_key is not None and api_key.account_assignment_scope_enabled
+                else None
+            )
+            try:
+                selection_candidates = await self._load_balancer.list_continuity_owner_candidates(
+                    account_ids=selection_account_ids,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to list HTTP bridge owner-miss candidates request_id=%s",
+                    request_id,
+                )
+                selection_candidates = ()
+            if len(selection_candidates) == 1:
+                owner_miss_fallback_account_id = selection_candidates[0].id
+                request_state.preferred_account_id = owner_miss_fallback_account_id
+                required_continuity_owner_missing = False
         if proxy_injected_previous_response_id:
             request_state.proxy_injected_previous_response_id = True
             request_state.proxy_injected_anchor_had_full_resend_payload = payload_looks_like_full_resend
@@ -2538,7 +2744,8 @@ class _HTTPBridgeStreamingMixin:
         def raw_fallback_requires_bridge_owner() -> bool:
             # Raw HTTP retries the original payload, even when only a projection
             # of it would be safe on another account.
-            return (
+            # Portable retries must also consult the durable operation before dispatch.
+            return portable_history_fingerprint is not None or (
                 payload.previous_response_id is None
                 and durable_full_resend_proof is not None
                 and not _http_bridge_payload_is_account_neutral_fresh_replay(payload)
@@ -2659,6 +2866,7 @@ class _HTTPBridgeStreamingMixin:
             error_code, _error_message = _proxy_error_code_message(exc)
             if (
                 durable_model_transition_lookup is None
+                or incomplete_model_switch
                 or error_code != "continuity_owner_conflict"
                 or model_transition_owner_conflict_fork_attempted
                 or forwarded_request
@@ -2894,7 +3102,7 @@ class _HTTPBridgeStreamingMixin:
 
         def owner_unavailable_allows_account_neutral_replay(exc: ProxyResponseError) -> bool:
             nonlocal durable_full_resend_fresh_payload
-            if not _http_bridge_is_previous_response_owner_unavailable(exc):
+            if incomplete_model_switch or not _http_bridge_is_previous_response_owner_unavailable(exc):
                 return False
             if (fresh := codex_handoff_payload()) is not None:
                 durable_full_resend_fresh_payload = fresh
@@ -2910,6 +3118,7 @@ class _HTTPBridgeStreamingMixin:
             event: str = "owner_unavailable_fresh_resend",
             detail: str = "outcome=projected_plaintext_full_resend_without_anchor",
             preserve_operation: bool = False,
+            exclude_failed_owner: bool = True,
         ) -> None:
             nonlocal account_neutral_recovery
             nonlocal affinity
@@ -2947,10 +3156,12 @@ class _HTTPBridgeStreamingMixin:
                 else None
             )
             prior_operation_registered = request_state.operation_registered if preserve_operation_identity else False
+            prior_operation_session_id = request_state.operation_session_id if preserve_operation_identity else None
+            prior_operation_owner_epoch = request_state.operation_owner_epoch if preserve_operation_identity else None
             prior_operation_persisted_response_id = (
                 request_state.operation_persisted_response_id if preserve_operation_identity else None
             )
-            failed_owner_id = request_state.preferred_account_id
+            failed_owner_id = request_state.preferred_account_id if exclude_failed_owner else None
             _log_http_bridge_event(
                 event,
                 bridge_session_key,
@@ -2980,6 +3191,8 @@ class _HTTPBridgeStreamingMixin:
                 request_state.operation_fingerprint = prior_operation_fingerprint
                 request_state.operation_parent_response_id = prior_operation_parent_response_id
                 request_state.operation_registered = prior_operation_registered
+                request_state.operation_session_id = prior_operation_session_id
+                request_state.operation_owner_epoch = prior_operation_owner_epoch
                 request_state.operation_persisted_response_id = prior_operation_persisted_response_id
                 request_state.operation_rebind_required = True
             request_state.enforce_openai_sdk_contract = enforce_openai_sdk_contract
@@ -3015,6 +3228,68 @@ class _HTTPBridgeStreamingMixin:
             dead_owner_anchor = False
             dead_owner_process_epoch_mismatch = False
             file_required_preferred_account = False
+
+        # Upstream may have isolated a compacted model change on an internal
+        # branch. Its prefix can validate the client's history, never routing.
+        primary = durable_lookup or durable_model_transition_lookup
+        if (
+            codex_session_affinity
+            and not forwarded_request
+            and request_state.logical_thread_key is not None
+            and not _turn_state_header_present(headers)
+            and payload.previous_response_id is None
+            and not payload.conversation
+            and not file_required_preferred_account
+            and rewritten_file_account_id is None
+            and not required_continuity_owner_missing
+            and not affinity.abandon_unavailable_legacy_owner
+            and (
+                primary is None
+                or (
+                    not primary.continuity_abandoned
+                    and durable_full_resend_anchor_reason == "prefix_fingerprint_mismatch"
+                )
+            )
+            and isinstance(payload.input, list)
+            and len(payload.input) > 1
+            and any(
+                isinstance(item, dict) and (item.get("role") == "assistant" or "call_id" in item)
+                for item in payload.input[1:]
+            )
+        ):
+            prefixes = _input_prefix_fingerprints(cast(list[JsonValue], payload.input))
+            try:
+                history = await self._durable_bridge.lookup_completed_history(
+                    api_key_id=bridge_session_key.api_key_id, prefixes=prefixes
+                )
+            except Exception as exc:
+                # Losing evidence on retry must not turn a fenced dispatch into an ordinary first turn.
+                raise ProxyResponseError(
+                    502, _http_bridge_owner_lookup_unavailable_error_envelope(), local_pre_dispatch_refusal=True
+                ) from exc
+            portable_items = None
+            if history is not None and _model_switch_instructions_have_context(payload, history.input_count):
+                portable_items = project_codex_replay_input(
+                    payload.to_replay_safety_payload(),
+                    stored_count=history.input_count,
+                    pending_tool_calls=history.pending_tool_calls,
+                    hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
+                )
+            if portable_items is not None:
+                durable_full_resend_fresh_payload = payload.model_copy(update={"input": portable_items})
+                preferred_account_has_continuity_provenance = False
+                switch_to_account_neutral_replay(
+                    event="portable_history_fresh_resend",
+                    detail="outcome=validated_client_history",
+                    exclude_failed_owner=False,
+                )
+                portable_history_fingerprint = _portable_history_operation_fingerprint(
+                    request_text=text_data,
+                    api_key_scope=durable_bridge_api_key_scope(bridge_session_key.api_key_id),
+                    client_scope=request_state.logical_thread_key,
+                    preserve_prompt_cache_key=explicit_prompt_cache_key is not None,
+                )
+                request_state.portable_history_fingerprint = portable_history_fingerprint
 
         if (
             dead_owner_anchor
@@ -3113,11 +3388,18 @@ class _HTTPBridgeStreamingMixin:
                     # row owned by the previous process epoch. Once the old
                     # owner is proven dead, let the initial continuation
                     # rebind locally; clustered deployments still route or
-                    # fail closed through the normal owner path.
+                    # fail closed through the normal owner path. A verified
+                    # sole-candidate owner miss can also create its first
+                    # session, without dropping the incoming response anchor.
                     allow_previous_response_recovery_rebind=(
                         request_state.previous_response_id is not None
-                        and dead_owner_anchor
-                        and not _http_bridge_requires_cluster_registration(settings)
+                        and (
+                            (dead_owner_anchor and not _http_bridge_requires_cluster_registration(settings))
+                            or (
+                                owner_miss_fallback_account_id is not None
+                                and request_state.preferred_account_id == owner_miss_fallback_account_id
+                            )
+                        )
                     ),
                     forwarded_request=forwarded_request,
                     forwarded_original_request_unanchored=original_request_unanchored,
@@ -3750,10 +4032,19 @@ class _HTTPBridgeStreamingMixin:
                         recovery_input = cast(list[JsonValue], recovery_payload.input)
                         recovery_anchor_input_count = len(recovery_input)
                         recovery_anchor_input_fingerprint = _fingerprint_input_items(recovery_input)
+                        recovery_suffix = recovery_input[durable_full_resend_anchor_count:]
+                        if (
+                            session.last_completed_output_items
+                            and durable_lookup.latest_response_id == session.last_completed_response_id
+                        ):
+                            recovery_suffix = _trim_replayed_completed_output_prefix(
+                                recovery_suffix,
+                                session.last_completed_output_items,
+                            )
                         recovery_payload = recovery_payload.model_copy(
                             update={
                                 "previous_response_id": durable_lookup.latest_response_id,
-                                "input": recovery_input[durable_full_resend_anchor_count:],
+                                "input": recovery_suffix,
                             }
                         )
                         recovery_anchor_fence_response_id = durable_lookup.latest_response_id
@@ -3768,6 +4059,7 @@ class _HTTPBridgeStreamingMixin:
                         )
                         if durable_lookup.latest_response_id != session.last_completed_response_id:
                             session.last_pending_tool_calls = {}
+                            session.last_completed_output_items = ()
                         session.last_completed_response_id = durable_lookup.latest_response_id
                         session.last_completed_response_account_id = durable_lookup.account_id
                         session.last_completed_input_count = durable_full_resend_anchor_count
@@ -3905,38 +4197,50 @@ class _HTTPBridgeStreamingMixin:
                             session.last_used_at = clock.monotonic()
                 return
         session = session_or_forward
-        if (
-            # A quarantine-suppressed anchor (#1534) must not be rehydrated
-            # into the session either: doing so would let the session-level
-            # injection below re-add the exact anchor the quarantine skipped
-            # and trim the prefix, rebuilding the wedged reattach.
-            not fresh_reattach_anchor_suppressed_quarantined
-            and not durable_full_resend_has_safe_fresh_context
-            and not (
-                durable_full_resend_proof is not None
-                and durable_full_resend_proof.matches(payload, durable_lookup)
+        async with session.lifecycle_lock:
+            if (
+                # A quarantine-suppressed anchor (#1534) must not be rehydrated
+                # into the session either: doing so would let the session-level
+                # injection below re-add the exact anchor the quarantine skipped
+                # and trim the prefix, rebuilding the wedged reattach.
+                not fresh_reattach_anchor_suppressed_quarantined
+                and not durable_full_resend_has_safe_fresh_context
+                and not (
+                    durable_full_resend_proof is not None
+                    and durable_full_resend_proof.matches(payload, durable_lookup)
+                    and durable_lookup is not None
+                    and durable_lookup.account_id == session.account.id
+                )
+                and durable_full_resend_anchor_count is not None
+                and durable_full_resend_anchor_fingerprint is not None
                 and durable_lookup is not None
-                and durable_lookup.account_id == session.account.id
+                and durable_lookup.latest_response_id is not None
+            ):
+                if durable_lookup.latest_response_id != session.last_completed_response_id:
+                    # The pending tool calls were recorded for the session's own
+                    # last completed response; a durable anchor pointing elsewhere
+                    # must not trigger interrupted-output injection.
+                    session.last_pending_tool_calls = {}
+                    session.last_completed_output_items = ()
+                session.last_completed_response_id = durable_lookup.latest_response_id
+                # The durable anchor is owned by the durable session's account, which
+                # may differ from this session's account after a failover. Record the
+                # owner so the session-anchor injection below can refuse to replay a
+                # cross-account previous_response_id (upstream cannot resolve it and
+                # would stall with no response.created — a wedged response-create gate).
+                session.last_completed_response_account_id = durable_lookup.account_id
+                session.last_completed_input_count = durable_full_resend_anchor_count
+                session.last_completed_input_prefix_fingerprint = durable_full_resend_anchor_fingerprint
+            stored_output_items = session.last_completed_output_items
+            stored_response_id = session.last_completed_response_id
+            stored_response_account_id = session.last_completed_response_account_id
+            stored_count = session.last_completed_input_count
+            stored_fingerprint = session.last_completed_input_prefix_fingerprint
+            stored_pending_tool_calls = (
+                dict(session.last_pending_tool_calls)
+                if stored_response_id is not None and session.last_pending_tool_calls is not None
+                else None
             )
-            and durable_full_resend_anchor_count is not None
-            and durable_full_resend_anchor_fingerprint is not None
-            and durable_lookup is not None
-            and durable_lookup.latest_response_id is not None
-        ):
-            if durable_lookup.latest_response_id != session.last_completed_response_id:
-                # The pending tool calls were recorded for the session's own
-                # last completed response; a durable anchor pointing elsewhere
-                # must not trigger interrupted-output injection.
-                session.last_pending_tool_calls = {}
-            session.last_completed_response_id = durable_lookup.latest_response_id
-            # The durable anchor is owned by the durable session's account, which
-            # may differ from this session's account after a failover. Record the
-            # owner so the session-anchor injection below can refuse to replay a
-            # cross-account previous_response_id (upstream cannot resolve it and
-            # would stall with no response.created — a wedged response-create gate).
-            session.last_completed_response_account_id = durable_lookup.account_id
-            session.last_completed_input_count = durable_full_resend_anchor_count
-            session.last_completed_input_prefix_fingerprint = durable_full_resend_anchor_fingerprint
         # --- Session-level previous_response_id injection ---
         # If the client didn't send previous_response_id and the durable
         # lookup didn't inject one, but this bridge session is carrying
@@ -3956,12 +4260,10 @@ class _HTTPBridgeStreamingMixin:
         #   context and distorts output/cost. Gate injection so it only
         #   fires when the trim branch below would actually succeed.
         incoming_input_preview = effective_payload.input
-        stored_count_preview = session.last_completed_input_count
-        stored_fingerprint_preview = session.last_completed_input_prefix_fingerprint
         session_anchor_trimmable = _input_prefix_matches_stored_context(
             incoming_input_preview,
-            stored_count=stored_count_preview,
-            stored_fingerprint=stored_fingerprint_preview,
+            stored_count=stored_count,
+            stored_fingerprint=stored_fingerprint,
         )
         # A previous_response_id is account-scoped upstream: only the account that
         # created the response can resume it. If this session's serving account is
@@ -3971,8 +4273,7 @@ class _HTTPBridgeStreamingMixin:
         # then never emits response.created and the response-create gate wedges
         # ("idle timeout waiting for SSE"). Fall through to a full-history resend.
         session_anchor_account_owned = (
-            session.last_completed_response_account_id is not None
-            and session.last_completed_response_account_id == session.account.id
+            stored_response_account_id is not None and stored_response_account_id == session.account.id
         )
         recovery_session_can_anchor = is_http_bridge_account_neutral_replay(
             kind=session.key.affinity_kind,
@@ -3986,7 +4287,7 @@ class _HTTPBridgeStreamingMixin:
             and not proxy_injected_previous_response_id
             and effective_payload.previous_response_id is None
             and not effective_payload.conversation
-            and session.last_completed_response_id is not None
+            and stored_response_id is not None
             and (session_anchor_trimmable or recovery_session_can_anchor)
         )
         if session_anchor_candidate and not session_anchor_account_owned:
@@ -3997,8 +4298,8 @@ class _HTTPBridgeStreamingMixin:
                 model=effective_payload.model,
                 detail=(
                     "site=session_anchor, "
-                    f"response_id={session.last_completed_response_id}, "
-                    f"anchor_account_id={session.last_completed_response_account_id}, "
+                    f"response_id={stored_response_id}, "
+                    f"anchor_account_id={stored_response_account_id}, "
                     "outcome=full_history_resend"
                 ),
                 cache_key_family=session.key.affinity_kind,
@@ -4010,9 +4311,7 @@ class _HTTPBridgeStreamingMixin:
             session_level_payload_looks_like_full_resend = _http_bridge_payload_looks_like_full_resend(
                 effective_payload
             )
-            effective_payload = effective_payload.model_copy(
-                update={"previous_response_id": session.last_completed_response_id}
-            )
+            effective_payload = effective_payload.model_copy(update={"previous_response_id": stored_response_id})
             proxy_injected_previous_response_id = True
             request_state, text_data = prepare_bridge_request(effective_payload)
             request_state.enforce_openai_sdk_contract = enforce_openai_sdk_contract
@@ -4049,7 +4348,7 @@ class _HTTPBridgeStreamingMixin:
             logger.info(
                 "session_anchor_injected request_id=%s response_id=%s",
                 request_id,
-                session.last_completed_response_id,
+                stored_response_id,
             )
         # Trim already-stored prefix when previous_response_id anchors context.
         has_previous_response_id = (
@@ -4057,40 +4356,70 @@ class _HTTPBridgeStreamingMixin:
         )
         await reject_abandoned_delta(session, bridge_session_key, effective_payload, has_previous_response_id)
         incoming_input = effective_payload.input
-        stored_count = session.last_completed_input_count
-        stored_fingerprint = session.last_completed_input_prefix_fingerprint
+        trim_stored_count = 0
+        trim_stored_fingerprint: str | None = None
+        if effective_payload.previous_response_id is not None:
+            if (
+                durable_lookup is not None
+                and durable_lookup.latest_response_id == effective_payload.previous_response_id
+                and durable_full_resend_anchor_count is not None
+                and durable_full_resend_anchor_fingerprint is not None
+            ):
+                trim_stored_count = durable_full_resend_anchor_count
+                trim_stored_fingerprint = durable_full_resend_anchor_fingerprint
+            elif stored_response_id is not None and stored_response_id == effective_payload.previous_response_id:
+                trim_stored_count = stored_count
+                trim_stored_fingerprint = stored_fingerprint
         submit_payload = effective_payload
         store_context_trim_applied = False
+        store_context_trimmed_prefix_count = 0
         store_context_original_count = 0
         store_context_original_fingerprint: str | None = None
         if (
             has_previous_response_id
-            and stored_count > 0
-            and stored_fingerprint is not None
+            and trim_stored_count > 0
+            and trim_stored_fingerprint is not None
             and isinstance(incoming_input, list)
-            and len(incoming_input) > stored_count
+            and len(incoming_input) > trim_stored_count
         ):
             incoming_input_list = cast(list[JsonValue], incoming_input)
-            incoming_prefix_fingerprint = _fingerprint_input_items(incoming_input_list[:stored_count])
-            if incoming_prefix_fingerprint == stored_fingerprint:
+            incoming_prefix_fingerprint = _fingerprint_input_items(incoming_input_list[:trim_stored_count])
+            if incoming_prefix_fingerprint == trim_stored_fingerprint:
                 store_context_trim_applied = True
+                store_context_trimmed_prefix_count = trim_stored_count
                 store_context_original_count = len(incoming_input_list)
                 store_context_original_fingerprint = _fingerprint_input_items(incoming_input_list)
-                submit_payload = effective_payload.model_copy(update={"input": incoming_input_list[stored_count:]})
+                submit_payload = effective_payload.model_copy(update={"input": incoming_input_list[trim_stored_count:]})
                 logger.info(
                     "store_context_input_trimmed request_id=%s original_items=%s trimmed_to=%s previous_response_id=%s",
                     request_id,
                     store_context_original_count,
-                    store_context_original_count - stored_count,
+                    store_context_original_count - trim_stored_count,
                     effective_payload.previous_response_id,
                 )
+                if isinstance(submit_payload.input, list):
+                    trimmed_suffix = cast(list[JsonValue], submit_payload.input)
+                    if stored_output_items and effective_payload.previous_response_id == stored_response_id:
+                        trimmed_suffix = _trim_replayed_completed_output_prefix(
+                            trimmed_suffix,
+                            stored_output_items,
+                        )
+                    if trimmed_suffix != submit_payload.input:
+                        submit_payload = submit_payload.model_copy(update={"input": trimmed_suffix})
+                        logger.info(
+                            "store_context_replayed_outputs_trimmed request_id=%s "
+                            "trimmed_to=%s previous_response_id=%s",
+                            request_id,
+                            len(trimmed_suffix),
+                            effective_payload.previous_response_id,
+                        )
             else:
                 logger.warning(
                     "store_context_input_trim_skipped_prefix_mismatch request_id=%s incoming_items=%s "
                     "stored_items=%s previous_response_id=%s",
                     request_id,
                     len(incoming_input_list),
-                    stored_count,
+                    trim_stored_count,
                     effective_payload.previous_response_id,
                 )
         injected_input_items = _http_bridge_interrupted_tool_outputs_input(
@@ -4327,151 +4656,276 @@ class _HTTPBridgeStreamingMixin:
                     recovery_session.key,
                 )
 
-            async for event_block in session_events:
-                yield event_block
-                yielded_any = True
-        except ProxyResponseError as exc:
-            if yielded_any:
-                yield _partial_output_proxy_error_event_block(
-                    exc,
-                    response_id=request_state.response_id or request_id,
-                    previous_response_id=request_state.previous_response_id,
-                    preferred_account_id=request_state.preferred_account_id,
-                    default_code="upstream_error",
-                    default_message="Upstream error",
-                )
-                return
-            if getattr(exc, _HTTP_BRIDGE_COOLDOWN_SUPPRESSION_ATTR, False) and raw_fallback_requires_bridge_owner():
-                raise _http_bridge_previous_response_owner_unavailable_error() from exc
-            async with session.pending_lock:
-                request_was_enqueued = request_state in session.pending_requests
-                other_requests_pending = any(pending is not request_state for pending in session.pending_requests)
-            if _http_bridge_can_replace_retired_gate_session(
-                exc,
-                session=session,
-                request_state=request_state,
-                request_was_enqueued=request_was_enqueued,
-            ):
-                _log_http_bridge_event(
-                    "replace_retired_gate",
-                    session.key,
-                    account_id=session.account.id,
-                    model=effective_payload.model,
-                    detail="reason=response_create_gate_timeout_stuck_pending",
-                    cache_key_family=session.key.affinity_kind,
-                    model_class=_extract_model_class(effective_payload.model) if effective_payload.model else None,
-                    owner_check_applied=True,
-                )
-                replacement_preferred_account_id = request_state.preferred_account_id
-                if request_state.previous_response_id is not None and replacement_preferred_account_id is None:
-                    replacement_preferred_account_id = session.account.id
-                elif replacement_preferred_account_id is None:
-                    # The retired owner already proved stuck; a "replacement"
-                    # that could legally reselect that same account isn't a
-                    # replacement at all. An already-pinned waiter (continuity
-                    # owner resolved above, or a file-pinned account) must
-                    # stay pinned instead — excluding its required account
-                    # here would make that account's own replacement
-                    # impossible (fallback_on_preferred_account_unavailable is
-                    # False for exactly this pinned case below) and would
-                    # keep poisoning every later recovery call on this
-                    # request, since excluded_account_ids persists on
-                    # request_state.
-                    request_state.excluded_account_ids.add(session.account.id)
-                while True:
-                    try:
-                        replacement_session = await self._get_or_create_http_bridge_session(
-                            bridge_session_key,
-                            headers=dict(session_creation_headers),
-                            affinity=affinity,
-                            api_key=api_key,
-                            request_model=effective_payload.model,
-                            request_service_tier=request_state.requested_service_tier,
-                            idle_ttl_seconds=_effective_http_bridge_idle_ttl_seconds(
-                                affinity=affinity,
-                                idle_ttl_seconds=idle_ttl_seconds,
-                                codex_idle_ttl_seconds=codex_idle_ttl_seconds,
-                                prompt_cache_idle_ttl_seconds=prompt_cache_idle_ttl_seconds,
-                            ),
-                            max_sessions=max_sessions,
-                            previous_response_id=request_state.previous_response_id,
-                            gateway_safe_mode=runtime_config.gateway_safe_mode,
-                            allow_forward_to_owner=False,
-                            forwarded_request=forwarded_request,
-                            forwarded_original_request_unanchored=original_request_unanchored,
-                            durable_lookup=durable_lookup,
-                            request_stage=request_state.request_stage,
-                            preferred_account_id=replacement_preferred_account_id,
-                            preferred_account_has_continuity_provenance=preferred_account_has_continuity_provenance,
-                            fallback_on_preferred_account_unavailable=not (
-                                file_required_preferred_account or request_state.previous_response_id is not None
-                            ),
-                            allow_previous_response_recovery_rebind=request_state.previous_response_id is not None,
-                            request_usage_budget=request_state.request_usage_budget,
-                            request_deadline=request_deadline,
-                            session_header_fallback_key=session_header_fallback_key,
-                            exclude_account_ids=request_state.excluded_account_ids or None,
-                            deferred_account_backoff_lifecycle=request_state.deferred_account_backoff_lifecycle,
-                            defer_account_health_writes=request_state.api_key_reservation is not None,
-                        )
-                    except ProxyResponseError as capacity_exc:
-                        wait_plan = _http_bridge_capacity_wait_plan(
-                            capacity_exc, request_deadline=request_deadline, now=clock.monotonic()
-                        )
-                        if wait_plan is None:
-                            raise
-                        bounded_wait_seconds, account_capacity_wait_seconds, message = wait_plan
-                        logger.info(
-                            "Waiting for an account to recover before replacing retired HTTP bridge gate "
-                            "request_id=%s model=%s sleep_seconds=%.1f recovery_hint_seconds=%.1f error=%s",
-                            request_id,
-                            effective_payload.model,
-                            bounded_wait_seconds,
-                            account_capacity_wait_seconds,
-                            message,
-                        )
-                        async for line in _iter_account_capacity_wait_sse(
-                            request_id=request_id,
-                            reason=message,
-                            sleep_seconds=bounded_wait_seconds,
-                            emit_keepalives=not propagate_http_errors,
-                            request_state=request_state,
-                            scheduler=scheduler,
-                            clock=clock,
-                        ):
-                            yield line
-                        if clock.monotonic() >= request_deadline:
-                            raise
-                        continue
-                    break
-                if initial_handoff_scope_id is not None:
-                    _release_http_bridge_unanchored_handoff(
-                        initial_handoff_session,
-                        request_scope_id=initial_handoff_scope_id,
-                    )
-                    _reserve_http_bridge_unanchored_handoff(
-                        replacement_session,
-                        request_scope_id=initial_handoff_scope_id,
-                    )
-                    initial_handoff_session = replacement_session
-                replacement_events: AsyncGenerator[str, None] = self._stream_http_bridge_session_events(
-                    replacement_session,
-                    request_state=request_state,
-                    text_data=text_data,
-                    queue_limit=queue_limit,
-                    propagate_http_errors=propagate_http_errors,
-                    downstream_turn_state=downstream_turn_state,
-                    request_deadline=request_deadline,
-                )
+            async def clear_denied_proxy_anchor_on_replacement_session(
+                recovery_session: "_HTTPBridgeSession",
+                recovery_request_state: _WebSocketRequestState,
+            ) -> None:
+                if (
+                    not recovery_request_state.proxy_injected_previous_response_id
+                    or recovery_request_state.previous_response_id is None
+                    or recovery_session.durable_session_id is None
+                    or recovery_session.durable_owner_epoch is None
+                    or recovery_session.last_completed_response_id is not None
+                ):
+                    return
+                clear_anchor = getattr(self._durable_bridge, "clear_live_session_response_anchor_if_matches", None)
+                if not callable(clear_anchor):
+                    return
                 try:
-                    async for event_block in replacement_events:
+                    await clear_anchor(
+                        session_id=recovery_session.durable_session_id,
+                        api_key_id=recovery_session.key.api_key_id,
+                        instance_id=_service_get_settings().http_responses_session_bridge_instance_id,
+                        owner_epoch=recovery_session.durable_owner_epoch,
+                        response_id=recovery_request_state.previous_response_id,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed to clear denied proxy-injected anchor on replacement session",
+                        exc_info=True,
+                    )
+
+            initial_replay_count = request_state.replay_count
+            pre_submit_replacement_attempted = False
+            replacement_create_error: ProxyResponseError | None = None
+            while True:
+                try:
+                    async for event_block in session_events:
                         yield event_block
-                finally:
+                        yielded_any = True
+                    return
+                except ProxyResponseError as exc:
+                    if yielded_any:
+                        yield _partial_output_proxy_error_event_block(
+                            exc,
+                            response_id=request_state.response_id or request_id,
+                            previous_response_id=request_state.previous_response_id,
+                            preferred_account_id=request_state.preferred_account_id,
+                            default_code="upstream_error",
+                            default_message="Upstream error",
+                        )
+                        return
+                    async with session.pending_lock:
+                        request_was_enqueued = request_state in session.pending_requests
+                    replace_retiring_pre_submit = (
+                        not pre_submit_replacement_attempted
+                        and _http_bridge_can_replace_retiring_pre_submit_session(
+                            exc,
+                            session=session,
+                            request_state=request_state,
+                            request_was_enqueued=request_was_enqueued,
+                        )
+                    )
+                    replace_retired_gate = (
+                        not replace_retiring_pre_submit
+                        and _http_bridge_can_replace_retired_gate_session(
+                            exc,
+                            session=session,
+                            request_state=request_state,
+                            request_was_enqueued=request_was_enqueued,
+                        )
+                    )
+                    if not (replace_retiring_pre_submit or replace_retired_gate):
+                        raise
+                    model_class = _extract_model_class(effective_payload.model) if effective_payload.model else None
+                    if replace_retiring_pre_submit:
+                        pre_submit_replacement_attempted = True
+                        retiring_reason = (
+                            "retire_after_drain" if session.upstream_control.retire_after_drain else "session_closed"
+                        )
+                        _log_http_bridge_event(
+                            "replace_retiring_pre_submit",
+                            session.key,
+                            account_id=session.account.id,
+                            model=effective_payload.model,
+                            detail=f"reason={retiring_reason}",
+                            cache_key_family=session.key.affinity_kind,
+                            model_class=model_class,
+                            owner_check_applied=True,
+                        )
+                        replacement_preferred_account_id = request_state.preferred_account_id or session.account.id
+                        if initial_handoff_scope_id is not None:
+                            _release_http_bridge_unanchored_handoff(
+                                initial_handoff_session,
+                                request_scope_id=initial_handoff_scope_id,
+                            )
+                        detached_session: _HTTPBridgeSession | None = None
+                        retiring_with_visible_requests = False
+                        bridge_lock = getattr(self, "_http_bridge_lock", None)
+                        if bridge_lock is not None and callable(
+                            getattr(self, "_detach_http_bridge_session_locked", None)
+                        ):
+                            async with bridge_lock:
+                                detached_session, retiring_with_visible_requests = (
+                                    _detach_http_bridge_session_retiring_locked(
+                                        self,
+                                        session.key,
+                                        expected_session=session,
+                                    )
+                                )
+                        if detached_session is not None and not retiring_with_visible_requests:
+                            schedule_closes = getattr(self, "_schedule_http_bridge_session_closes", None)
+                            if callable(schedule_closes):
+                                schedule_closes([detached_session], reason="registry_detach")
+                        if session.upstream_control.retire_after_drain and not session.upstream_close_attempted:
+                            retire_after_drain = getattr(self, "_retire_http_bridge_after_drain_if_ready", None)
+                            if callable(retire_after_drain):
+                                await retire_after_drain(session)
+                        if request_state.response_create_attempt_count == 0:
+                            request_state.replay_count = initial_replay_count
+                        if not request_state.recovery_attempt_dispatched:
+                            request_state.recovery_attempt_fingerprint = None
+                            request_state.recovery_attempt_session_id = None
+                            request_state.recovery_attempt_owner_epoch = None
+                    else:
+                        _log_http_bridge_event(
+                            "replace_retired_gate",
+                            session.key,
+                            account_id=session.account.id,
+                            model=effective_payload.model,
+                            detail="reason=response_create_gate_timeout_stuck_pending",
+                            cache_key_family=session.key.affinity_kind,
+                            model_class=model_class,
+                            owner_check_applied=True,
+                        )
+                        replacement_preferred_account_id = request_state.preferred_account_id
+                        if request_state.previous_response_id is not None and replacement_preferred_account_id is None:
+                            replacement_preferred_account_id = session.account.id
+                        elif replacement_preferred_account_id is None:
+                            # The retired owner already proved stuck; a "replacement"
+                            # that could legally reselect that same account isn't a
+                            # replacement at all. An already-pinned waiter (continuity
+                            # owner resolved above, or a file-pinned account) must
+                            # stay pinned instead — excluding its required account
+                            # here would make that account's own replacement
+                            # impossible (fallback_on_preferred_account_unavailable is
+                            # False for exactly this pinned case below) and would
+                            # keep poisoning every later recovery call on this
+                            # request, since excluded_account_ids persists on
+                            # request_state.
+                            request_state.excluded_account_ids.add(session.account.id)
+                    while True:
+                        try:
+                            replacement_session = await self._get_or_create_http_bridge_session(
+                                bridge_session_key,
+                                headers=dict(session_creation_headers),
+                                affinity=affinity,
+                                api_key=api_key,
+                                request_model=effective_payload.model,
+                                request_service_tier=request_state.requested_service_tier,
+                                idle_ttl_seconds=_effective_http_bridge_idle_ttl_seconds(
+                                    affinity=affinity,
+                                    idle_ttl_seconds=idle_ttl_seconds,
+                                    codex_idle_ttl_seconds=codex_idle_ttl_seconds,
+                                    prompt_cache_idle_ttl_seconds=prompt_cache_idle_ttl_seconds,
+                                ),
+                                max_sessions=max_sessions,
+                                previous_response_id=request_state.previous_response_id,
+                                gateway_safe_mode=runtime_config.gateway_safe_mode,
+                                allow_forward_to_owner=False,
+                                forwarded_request=forwarded_request,
+                                forwarded_original_request_unanchored=original_request_unanchored,
+                                durable_lookup=durable_lookup,
+                                request_stage=request_state.request_stage,
+                                preferred_account_id=replacement_preferred_account_id,
+                                preferred_account_has_continuity_provenance=preferred_account_has_continuity_provenance,
+                                fallback_on_preferred_account_unavailable=not (
+                                    file_required_preferred_account
+                                    or request_state.previous_response_id is not None
+                                    or durable_full_resend_requires_bridge_owner
+                                ),
+                                allow_previous_response_recovery_rebind=request_state.previous_response_id is not None,
+                                request_usage_budget=request_state.request_usage_budget,
+                                request_deadline=request_deadline,
+                                session_header_fallback_key=session_header_fallback_key,
+                                exclude_account_ids=request_state.excluded_account_ids or None,
+                                deferred_account_backoff_lifecycle=request_state.deferred_account_backoff_lifecycle,
+                                defer_account_health_writes=request_state.api_key_reservation is not None,
+                            )
+                        except ProxyResponseError as capacity_exc:
+                            wait_plan = _http_bridge_capacity_wait_plan(
+                                capacity_exc, request_deadline=request_deadline, now=clock.monotonic()
+                            )
+                            if wait_plan is None:
+                                replacement_create_error = capacity_exc
+                                raise
+                            bounded_wait_seconds, account_capacity_wait_seconds, message = wait_plan
+                            logger.info(
+                                "Waiting for an account to recover before replacing retired HTTP bridge session "
+                                "request_id=%s model=%s sleep_seconds=%.1f recovery_hint_seconds=%.1f error=%s",
+                                request_id,
+                                effective_payload.model,
+                                bounded_wait_seconds,
+                                account_capacity_wait_seconds,
+                                message,
+                            )
+                            async for line in _iter_account_capacity_wait_sse(
+                                request_id=request_id,
+                                reason=message,
+                                sleep_seconds=bounded_wait_seconds,
+                                emit_keepalives=not propagate_http_errors,
+                                request_state=request_state,
+                                scheduler=scheduler,
+                                clock=clock,
+                            ):
+                                yield line
+                            if clock.monotonic() >= request_deadline:
+                                replacement_create_error = capacity_exc
+                                raise
+                            continue
+                        break
+                    if initial_handoff_scope_id is not None:
+                        _release_http_bridge_unanchored_handoff(
+                            initial_handoff_session,
+                            request_scope_id=initial_handoff_scope_id,
+                        )
+                        _reserve_http_bridge_unanchored_handoff(
+                            replacement_session,
+                            request_scope_id=initial_handoff_scope_id,
+                        )
+                        initial_handoff_session = replacement_session
                     try:
-                        await replacement_events.aclose()
+                        await session_events.aclose()
                     except Exception:
                         pass
-                return
+                    session = replacement_session
+                    if (request_state.operation_id is not None or request_state.operation_registered) and (
+                        not request_state.operation_registered
+                        or request_state.operation_session_id != replacement_session.durable_session_id
+                        or request_state.operation_owner_epoch != replacement_session.durable_owner_epoch
+                    ):
+                        request_state.operation_registered = False
+                        request_state.operation_created = False
+                        request_state.operation_rebound = False
+                        request_state.operation_rebind_required = True
+                    text_data = request_state.request_text or text_data
+                    session_events = self._stream_http_bridge_session_events(
+                        replacement_session,
+                        request_state=request_state,
+                        text_data=text_data,
+                        queue_limit=queue_limit,
+                        propagate_http_errors=propagate_http_errors,
+                        downstream_turn_state=downstream_turn_state,
+                        request_deadline=request_deadline,
+                    )
+                    if replace_retiring_pre_submit:
+                        continue
+                    try:
+                        async for event_block in session_events:
+                            yield event_block
+                    finally:
+                        try:
+                            await session_events.aclose()
+                        except Exception:
+                            pass
+                    return
+        except ProxyResponseError as exc:
+            async with session.pending_lock:
+                other_requests_pending = any(pending is not request_state for pending in session.pending_requests)
+            if exc is replacement_create_error:
+                raise
+            if getattr(exc, _HTTP_BRIDGE_COOLDOWN_SUPPRESSION_ATTR, False) and raw_fallback_requires_bridge_owner():
+                raise _http_bridge_previous_response_owner_unavailable_error() from exc
             if request_state.bridge_soft_capacity_reroute_allowed and _http_bridge_should_attempt_soft_affinity_reroute(
                 exc,
                 key=bridge_session_key,
@@ -4572,9 +5026,8 @@ class _HTTPBridgeStreamingMixin:
                         pass
                 return
             explicit_previous_response_rejection = (
-                effective_payload.previous_response_id is not None
-                and _http_bridge_is_explicit_previous_response_rejection(exc)
-            )
+                effective_payload.previous_response_id is not None or request_state.previous_response_id is not None
+            ) and _http_bridge_is_explicit_previous_response_rejection(exc)
             if explicit_previous_response_rejection and (
                 request_state.replay_count > 0
                 or request_state.response_event_count > 0
@@ -4606,16 +5059,90 @@ class _HTTPBridgeStreamingMixin:
                 key=bridge_session_key,
             )
             should_attempt_previous_response_recovery = (
-                effective_payload.previous_response_id is not None
-                and _http_bridge_should_attempt_local_previous_response_recovery(exc)
+                effective_payload.previous_response_id is not None or request_state.previous_response_id is not None
+            ) and _http_bridge_should_attempt_local_previous_response_recovery(exc)
+            untrimmed_replay_safety_input = untrimmed_effective_payload.replay_safety_input()
+            rejected_anchor_id = request_state.previous_response_id
+            rejected_anchor_pending_tool_calls: Mapping[str, str] | None = None
+            rejected_anchor_manifest_resolved = False
+            rejected_anchor_stored_count = store_context_trimmed_prefix_count
+            rejected_anchor_prefix_valid = True
+            if (
+                explicit_previous_response_rejection
+                and request_state.proxy_injected_previous_response_id
+                and not request_state.anchor_advanced_from_completed_operation
+                and payload.previous_response_id is None
+                and not request_state.downstream_visible
+                and store_context_trim_applied
+                and rejected_anchor_id is not None
+            ):
+                if (
+                    durable_lookup is not None
+                    and durable_lookup.latest_response_id is not None
+                    and durable_lookup.latest_response_id == rejected_anchor_id
+                ):
+                    rejected_anchor_pending_tool_calls = durable_lookup.latest_pending_tool_calls
+                    rejected_anchor_manifest_resolved = True
+                elif stored_response_id is not None and stored_response_id == rejected_anchor_id:
+                    rejected_anchor_pending_tool_calls = stored_pending_tool_calls
+                    rejected_anchor_manifest_resolved = True
+                else:
+                    lookup_targets = getattr(self._durable_bridge, "lookup_request_targets", None)
+                    if callable(lookup_targets):
+                        try:
+                            refreshed_anchor_lookup = await lookup_targets(
+                                session_key_kind=bridge_session_key.affinity_kind,
+                                session_key_value=bridge_session_key.affinity_key,
+                                api_key_id=bridge_session_key.api_key_id,
+                                turn_state=None,
+                                session_header=None,
+                                previous_response_id=rejected_anchor_id,
+                            )
+                        except Exception:
+                            logger.warning(
+                                "Failed to refresh durable pending tool manifest after anchor rebind",
+                                exc_info=True,
+                            )
+                            refreshed_anchor_lookup = None
+                        if (
+                            refreshed_anchor_lookup is not None
+                            and refreshed_anchor_lookup.latest_response_id == rejected_anchor_id
+                            and refreshed_anchor_lookup.account_id in (None, session.account.id)
+                        ):
+                            rejected_anchor_pending_tool_calls = refreshed_anchor_lookup.latest_pending_tool_calls
+                            rejected_anchor_manifest_resolved = True
+                            if refreshed_anchor_lookup.latest_input_item_count is not None:
+                                rejected_anchor_stored_count = refreshed_anchor_lookup.latest_input_item_count
+                                if refreshed_anchor_lookup.latest_input_full_fingerprint is not None:
+                                    rejected_anchor_prefix_valid = _input_prefix_matches_stored_context(
+                                        untrimmed_replay_safety_input,
+                                        stored_count=rejected_anchor_stored_count,
+                                        stored_fingerprint=refreshed_anchor_lookup.latest_input_full_fingerprint,
+                                    )
+            proxy_injected_same_owner_full_history = bool(
+                request_state.proxy_injected_previous_response_id
+                and not request_state.anchor_advanced_from_completed_operation
+                and payload.previous_response_id is None
+                and not request_state.downstream_visible
+                and store_context_trim_applied
+                and rejected_anchor_manifest_resolved
+                and rejected_anchor_prefix_valid
+                and isinstance(untrimmed_replay_safety_input, list)
+                and responses_untrimmed_suffix_has_same_owner_full_history_context(
+                    cast(list[JsonValue], untrimmed_replay_safety_input),
+                    stored_count=rejected_anchor_stored_count,
+                    pending_tool_calls=rejected_anchor_pending_tool_calls,
+                )
             )
             previous_response_rejected_same_owner_full_resend = bool(
                 explicit_previous_response_rejection
                 and verified_stale_anchor_operation_fenced
+                and not request_state.anchor_advanced_from_completed_operation
                 and request_state.response_event_count == 0
                 and request_state.replay_count == 0
                 and (
                     durable_full_resend_retains_required_context()
+                    or proxy_injected_same_owner_full_history
                     or (
                         durable_full_resend_proof is not None
                         and durable_full_resend_proof.matches(payload, durable_lookup)
@@ -4627,6 +5154,7 @@ class _HTTPBridgeStreamingMixin:
             previous_response_rejected_full_resend = (
                 explicit_previous_response_rejection
                 and verified_stale_anchor_operation_fenced
+                and not request_state.anchor_advanced_from_completed_operation
                 and request_state.response_event_count == 0
                 and request_state.replay_count == 0
                 and (
@@ -4637,10 +5165,12 @@ class _HTTPBridgeStreamingMixin:
             previous_response_rejected_full_resend_without_operation_fence = bool(
                 explicit_previous_response_rejection
                 and not verified_stale_anchor_operation_fenced
+                and not request_state.anchor_advanced_from_completed_operation
                 and request_state.response_event_count == 0
                 and request_state.replay_count == 0
                 and (
                     durable_full_resend_retains_required_context()
+                    or proxy_injected_same_owner_full_history
                     or (
                         durable_full_resend_proof is not None
                         and durable_full_resend_proof.matches(payload, durable_lookup)
@@ -4651,7 +5181,9 @@ class _HTTPBridgeStreamingMixin:
             )
             should_attempt_context_overflow_fresh_turn_recovery = (
                 is_context_overflow
-                and effective_payload.previous_response_id is not None
+                and (
+                    effective_payload.previous_response_id is not None or request_state.previous_response_id is not None
+                )
                 and bridge_session_key.strength != "hard"
             )
             if (
@@ -4731,6 +5263,7 @@ class _HTTPBridgeStreamingMixin:
                     await capture_verified_stale_anchor_circuit_generation(session)
                     capture_verified_stale_anchor_quarantine_generation(session)
                 await reset_previous_response_recovery_operation_spool(session, request_state)
+                await clear_denied_proxy_anchor_on_replacement_session(session, request_state)
                 await self._reset_http_bridge_session_after_local_terminal_error(
                     session,
                     error_code="stream_incomplete",
@@ -4796,6 +5329,7 @@ class _HTTPBridgeStreamingMixin:
                     bridge_session_key.api_key_id,
                 )
                 await reset_previous_response_recovery_operation_spool(session, request_state)
+                await clear_denied_proxy_anchor_on_replacement_session(session, request_state)
                 await self._reset_http_bridge_session_after_local_terminal_error(
                     session,
                     error_code="stream_incomplete",
@@ -4838,7 +5372,20 @@ class _HTTPBridgeStreamingMixin:
                     preserve_error=exc,
                 )
                 recovery_path = "local_previous_response_error"
+                retry_previous_response_id = request_state.previous_response_id
                 retry_payload = effective_payload
+                if retry_payload.previous_response_id != retry_previous_response_id:
+                    if retry_previous_response_id is None:
+                        raise ProxyResponseError(
+                            502,
+                            openai_error(
+                                "bridge_continuity_persistence_failed",
+                                "HTTP response recovery anchor mismatch; retry the request.",
+                            ),
+                        ) from exc
+                    retry_payload = retry_payload.model_copy(
+                        update={"previous_response_id": retry_previous_response_id}
+                    )
                 # The failed session object still carries the pending
                 # tool-call state recorded for its last completed response,
                 # so re-run synthetic interrupted-output injection for the
@@ -5049,6 +5596,8 @@ class _HTTPBridgeStreamingMixin:
                 retry_request_state.operation_fingerprint = request_state.operation_fingerprint
                 retry_request_state.operation_parent_response_id = request_state.operation_parent_response_id
                 retry_request_state.operation_registered = request_state.operation_registered
+                retry_request_state.operation_session_id = request_state.operation_session_id
+                retry_request_state.operation_owner_epoch = request_state.operation_owner_epoch
                 retry_request_state.operation_persisted_response_id = request_state.operation_persisted_response_id
                 retry_request_state.operation_rebind_required = request_state.operation_rebind_required
                 # An anchored recovery replays the proxy's own anchor, so the
@@ -5062,6 +5611,9 @@ class _HTTPBridgeStreamingMixin:
                 # false there and cannot describe an id the retry never sends.
                 retry_request_state.proxy_injected_previous_response_id = (
                     request_state.proxy_injected_previous_response_id and retry_previous_response_id is not None
+                )
+                retry_request_state.anchor_advanced_from_completed_operation = (
+                    request_state.anchor_advanced_from_completed_operation and retry_previous_response_id is not None
                 )
                 retry_request_state.denied_proxy_injected_anchor_fence_generation_at_prepare = (
                     request_state.denied_proxy_injected_anchor_fence_generation_at_prepare
@@ -5110,6 +5662,36 @@ class _HTTPBridgeStreamingMixin:
                 retry_request_state.request_stage = retry_request_stage
                 retry_request_state.preferred_account_id = retry_preferred_account_id
                 retry_request_state.excluded_account_ids.update(request_state.excluded_account_ids)
+
+                if retry_request_state.previous_response_id != retry_previous_response_id:
+                    raise ProxyResponseError(
+                        502,
+                        openai_error(
+                            "bridge_continuity_persistence_failed",
+                            "HTTP response recovery anchor mismatch; retry the request.",
+                        ),
+                    )
+                try:
+                    parsed_retry_body = json.loads(retry_text_data)
+                except (TypeError, json.JSONDecodeError) as parse_exc:
+                    raise ProxyResponseError(
+                        502,
+                        openai_error(
+                            "bridge_continuity_persistence_failed",
+                            "HTTP response recovery payload is invalid; retry the request.",
+                        ),
+                    ) from parse_exc
+                if not isinstance(parsed_retry_body, dict) or (
+                    "previous_response_id" in parsed_retry_body
+                    and parsed_retry_body.get("previous_response_id") != retry_previous_response_id
+                ):
+                    raise ProxyResponseError(
+                        502,
+                        openai_error(
+                            "bridge_continuity_persistence_failed",
+                            "HTTP response recovery anchor mismatch; retry the request.",
+                        ),
+                    )
 
                 retry_events: AsyncGenerator[str, None] = self._stream_http_bridge_session_events(
                     session,

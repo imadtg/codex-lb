@@ -56,6 +56,10 @@ If a thread's owner account becomes unavailable, requests that still require tha
 
 The HTTP bridge can retry a full resend once on another eligible account when the owner rejects it for exhausted usage before accepting the turn. The saved history must match, including the results of pending tools. A pinned file, missing tool result, accepted turn or visible output prevents that retry.
 
+If a connection retires before dispatch, the bridge can replace it on the same account. If the provider rejects a response reference the proxy added, the bridge can resend verified history once on that account. A reference supplied by the client remains binding. An interrupted connection with uncertain delivery can still fail to prevent duplicate work.
+
+Large conversations can bypass the bridge. On raw HTTP, including forced HTTP, a complete history ending in a finished answer and a new user message can move after a clear quota rejection. Each exhausted account is excluded. The proxy stops when the eligible pool runs out, the request deadline expires or it reaches 64 attempts. The API key's account restrictions still apply.
+
 After local compaction, Codex can send a shorter history containing its summary and instructions. If selection blocks the old owner, the bridge can start fresh with this text when there is no explicit response ID or pending tool work. The summary is the context the new account receives. The bridge does not restore omitted messages.
 
 See the [HTTP continuity requirements](../openspec/specs/responses-api-compat/spec.md#requirement-local-codex-compaction-can-start-a-fresh-http-bridge-generation).

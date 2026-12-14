@@ -17,6 +17,7 @@ from app.modules.proxy.continuity import is_http_bridge_account_neutral_replay
 from app.modules.proxy.durable_bridge_repository import (
     DURABLE_BRIDGE_OPERATION_SPOOL_PURGE_BATCH_SIZE,
     REBIND_ANCHOR_UNFENCED,
+    CompletedHistory,
     DurableBridgeAliasRegistration,
     DurableBridgeAliasRegistrationReceipt,
     DurableBridgeOperationAbandonment,
@@ -262,6 +263,14 @@ class DurableBridgeSessionCoordinator:
                 api_key_scope=api_key_scope,
             )
             return _to_lookup(snapshot) if snapshot is not None else None
+
+    async def lookup_completed_history(
+        self, *, api_key_id: str | None, prefixes: Sequence[tuple[int, str]]
+    ) -> CompletedHistory | None:
+        async with self._session() as session:
+            return await DurableBridgeRepository(session).unique_completed_history(
+                api_key_scope=durable_bridge_api_key_scope(api_key_id), prefixes=prefixes
+            )
 
     async def lookup_sessions(self, *, session_ids: Sequence[str]) -> list[DurableBridgeLookup]:
         """Batch-load durable session snapshots for ownership reconciliation."""
