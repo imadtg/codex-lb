@@ -15,6 +15,29 @@ The last four columns count matches among strictly parseable pairs. Every cross-
 
 The [aggregate](evidence/paired-luna-2026-12-17.json) uses b for the second same-account reply, cross for intact history, strip for removed IDs and omit for removed reasoning. The original September result used a different sample and client.
 
+### Fresh portable history tests
+
+The [December history results](evidence/portable-history-2026-12-17.json) supplement the paired reasoning runs. Three Free accounts advertised both Luna models. Only synthetic data was sent directly to the provider. These are small repeated samples on a shared set of accounts. They establish observed behavior, not independence or a permanent backend guarantee.
+
+| Evidence | What we observed | Recovery decision |
+|---|---|---|
+| Encrypted compaction | The recipient saw a random 20-hex-character code only inside the summary. Exact recall was 8/8 on the original account and 8/8 across accounts, 7/8 after stripping IDs. All four corrupt controls failed verification and all four empty controls missed. | Preserve summary ciphertext. A rejected request can drop reasoning once. Surface a persistent failure instead of silently erasing the summary. |
+| Encrypted collaboration | A synthetic reserved mailbox declaration produced an encrypted message. No tool was executed. We copied that message into an agent delivery. The alternate recovered the code in 3/3 trials, twice exactly. Original accounts recovered it in 2/3. No empty control recovered it. All corrupted deliveries were rejected. | Preserve validated deliveries verbatim. The September answer also appeared in the instructions. The new prompt never exposed the code outside the delivery. |
+| Local tool results | Both models rejected a direct HTTP owner delta using previous_response_id. Both returned the random receipt with a complete call and result on each account and again after relaying the owner's answer. Orphan controls failed. | Require matched calls and results. A delta on an existing WebSocket has a different contract. |
+| Long histories | Both models recovered receipts 0, 31 and 63 from 64 synthetic calls on both accounts. Removing pair 31 lost that receipt. | Preserve order and results. This samples three positions and does not test the provider context ceiling. |
+| Deferred search | On 5.6 both cross-account trials recovered the marker and omission lost it. On 6 even the original account missed the exact marker in both trials. | Retain completed search items. A failed positive control cannot establish loss in transit. |
+| Web search | One 5.6 source, 12 continuations per arm, no new tools. The owner produced 12 distinct texts. The alternate produced five in 11 completions, three in 11 when search was omitted. Two network errors. | Accepting search history does not prove recall. A changing headline and unconstrained text make this a weak semantic test. |
+
+The first four compaction trials included corruption and empty controls. Four further trials varied receipt wording and shuffled the three positive arms. One ID-stripped continuation missed. This sample cannot isolate whether item IDs affected recall. Counts for the relay use complete matched chains. Earlier interrupted trials included an owner answer that did not match exactly. The old nonexistent-model control was excluded from live traffic to avoid intentionally spending requests on unsupported models. Explicit catalog exclusions belong in local routing tests.
+
+To repeat an arm with the same three disposable accounts, follow the environment and safety steps below. The delivery probe obtains the current built-in collaboration schema from [a synthetic loopback Codex session](../scripts/probe_catalog_resume.py). It never executes generated operations. See the [continuity lab](continuity-lab.md) for offline checks.
+
+```sh
+uv run --frozen python -m scripts.probe_portable_history compaction --model gpt-6-luna --confirm-free-accounts
+```
+
+Choose `delivery`, `relay` or `long` for the other histories. The [original search probe](../scripts/probe_cross_account_context_portability.py) supplies the search variants. Avoid inferring semantics from text hashes alone.
+
 ### Reproduction
 
 The live probe spends quota. Use three distinct disposable Free accounts only. Supply FREE_0_ACCOUNT_ID and FREE_0_TOKEN through FREE_2_ACCOUNT_ID and FREE_2_TOKEN in the environment. Confirm the plan separately. The script checks each model catalog before inference, bypasses the proxy, refuses to overwrite output and stores only eligibility and agreement flags. Run from the root with disposable app state as in AGENTS.md.

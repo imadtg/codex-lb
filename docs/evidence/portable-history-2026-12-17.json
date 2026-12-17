@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-17",
+  "client_version": "0.178.0",
+  "accounts": 3,
+  "plan": "free",
+  "models": ["gpt-5.6-luna", "gpt-6-luna"],
+  "direct": true,
+  "store": false,
+  "compaction": {
+    "paired_runs": 8,
+    "same_exact": 8,
+    "other_exact": 8,
+    "other_strip_ids_exact": 7,
+    "negative_control_runs": 4,
+    "corrupt_rejected": 4,
+    "empty_recalled": 0
+  },
+  "encrypted_delivery": {
+    "paired_runs": 3,
+    "same_contains_marker": 2,
+    "other_contains_marker": 3,
+    "other_exact": 2,
+    "corrupt_rejected": 3,
+    "empty_recalled": 0
+  },
+  "tool_relay": {
+    "paired_chains": 2,
+    "same_http_anchor_unsupported": 2,
+    "same_full_exact": 2,
+    "other_full_exact": 2,
+    "other_after_owner_exact": 2,
+    "orphan_rejected_in_separate_controls": 2
+  },
+  "long_history": {
+    "runs": 2,
+    "local_calls": 64,
+    "sample_positions": [0, 31, 63],
+    "all_three_exact_same": 2,
+    "all_three_exact_other": 2,
+    "middle_recovered_after_removal": 0
+  },
+  "web_no_tools": {
+    "model": "gpt-5.6-luna",
+    "one_source_history": true,
+    "attempts_per_arm": 12,
+    "shuffle_seed": 1741,
+    "same": {"completed": 12, "unique": 12, "mode_count": 1},
+    "other": {"completed": 11, "unique": 5, "mode_count": 4},
+    "other_omit_search": {"completed": 11, "unique": 3, "mode_count": 8},
+    "network_errors": 2
+  },
+  "deferred_tool_marker": {
+    "gpt-5.6-luna": {"runs": 2, "same_exact": 2, "other_exact": 2, "omit_exact": 0},
+    "gpt-6-luna": {"runs": 2, "same_exact": 0, "other_exact": 0, "omit_exact": 0}
+  },
+  "historical_bundle_and_standard_search": {"runs": 2, "normal_completed": 2, "forced_lite_unsupported": 2}
+}
