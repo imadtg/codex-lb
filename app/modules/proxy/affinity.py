@@ -252,6 +252,21 @@ class _CodexBackendIdentity:
         return f"{_CODEX_SELECTION_KEY_PREFIX}:thread_header:{scope}:{digest}"
 
 
+class RawTurnOwners:
+    """Local handoff from a completed raw response to its first bridge attachment."""
+
+    def __init__(self) -> None:
+        self._owners: dict[tuple[str, str | None, str], str] = {}
+
+    def remember(self, token: str, key_id: str | None, thread: str, account_id: str) -> None:
+        self._owners[token, key_id, thread] = account_id
+        if len(self._owners) > 4096:
+            del self._owners[next(iter(self._owners))]
+
+    def lookup(self, token: str, key_id: str | None, thread: str | None) -> str | None:
+        return self._owners.get((token, key_id, thread)) if thread else None
+
+
 _CODEX_PROCESS_SESSION_HEADERS = (
     "session_id",
     "session-id",

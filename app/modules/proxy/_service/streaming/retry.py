@@ -60,7 +60,7 @@ from app.core.usage.refresh_activity import track_refresh_requests
 from app.core.utils.request_id import ensure_request_id
 from app.core.utils.retry import backoff_seconds
 from app.core.utils.shared_future import _await_task_deferring_cancellation
-from app.core.utils.sse import format_sse_event
+from app.core.utils.sse import ParsedSseBlock, format_sse_event, parse_sse_data_json
 from app.db.models import Account
 from app.modules.api_keys.service import ApiKeyData, ApiKeyUsageReservationData
 from app.modules.proxy._load_balancer.overload_backoff import (
@@ -97,6 +97,7 @@ from app.modules.proxy._service.websocket.helpers import (
     _websocket_input_items_are_self_contained_fresh_replay,
 )
 from app.modules.proxy.affinity import (
+    _codex_backend_identity,
     _is_synthesized_turn_state,
     _owner_lookup_session_id_from_headers,
     _prompt_cache_key_from_request_model,
@@ -146,6 +147,19 @@ _REQUEST_TRANSPORT_WEBSOCKET = "websocket"
 _HTTP_DOWNSTREAM_TRANSPORT_POLICY_DEFAULT = "smart"
 _HTTP_DOWNSTREAM_TRANSPORT_POLICIES = frozenset({"smart", "always_http", "always_websocket", "pinned"})
 logger = logging.getLogger(__name__)
+
+
+def _completed_raw_response(line: str) -> bool:
+    if isinstance(line, ParsedSseBlock) and (line.is_local or line.response_id_is_local):
+        return False
+    event = parse_sse_data_json(line)
+    if not event or event.get("type") != "response.completed":
+        return False
+    response = event.get("response")
+    if not isinstance(response, dict) or response.get("status") not in (None, "completed") or response.get("error"):
+        return False
+    response_id = response.get("id")
+    return isinstance(response_id, str) and bool(response_id.strip())
 
 
 def _facade() -> Any:
@@ -564,6 +578,15 @@ class _StreamingRetryMixin:
                 # bridge alias is unavailable; non-synthetic and blank client
                 # values remain hard continuity constraints.
                 fail_on_missing=not turn_state_is_synthesized,
+            )
+        raw_thread = (
+            _codex_backend_identity(headers).thread_selection_key
+            if codex_session_affinity and (synthesized_turn_state or turn_state_is_synthesized)
+            else None
+        )
+        if turn_state and turn_state_is_synthesized and raw_thread and turn_state_owner_account_id is None:
+            turn_state_owner_account_id = proxy._raw_turn_owners.lookup(
+                turn_state, api_key.id if api_key else None, raw_thread
             )
         affinity_observation = AffinityObservation.from_policy(affinity)
         _maybe_log_proxy_request_shape(
@@ -2791,6 +2814,14 @@ class _StreamingRetryMixin:
                                         if register_payload_owner:
                                             payload_replay_required_account_id = account.id
                                             register_payload_owner = False
+                                        if synthesized_turn_state and raw_thread and _completed_raw_response(line):
+                                            # Publish before yielding terminal output. Cleanup can race the follow-up.
+                                            proxy._raw_turn_owners.remember(
+                                                synthesized_turn_state,
+                                                api_key.id if api_key else None,
+                                                raw_thread,
+                                                account.id,
+                                            )
                                         yield line
                                     if register_payload_owner:
                                         payload_replay_required_account_id = account.id

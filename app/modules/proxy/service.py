@@ -718,6 +718,7 @@ from app.modules.proxy._service.websocket.helpers import (
     _wrapped_websocket_error_event,  # noqa: F401
 )
 from app.modules.proxy.affinity import (
+    RawTurnOwners,
     _AffinityPolicy,
     _CodexSessionSource,
     _sticky_key_for_thread_goal_request,
@@ -952,6 +953,7 @@ class ProxyService(
         _initialize_http_bridge_retry_circuit(self, _clear_websocket_stale_previous_response_cache)
         self._http_bridge_account_timeout_failures, self._http_bridge_account_timeout_lock = {}, asyncio.Lock()
         self._http_bridge_inflight_sessions: dict[_HTTPBridgeSessionKey, asyncio.Future[_HTTPBridgeSession]] = {}
+        self._raw_turn_owners = RawTurnOwners()
         self._http_bridge_turn_state_index: dict[tuple[str, str | None], _HTTPBridgeSessionKey] = {}
         self._http_bridge_previous_response_index: dict[tuple[str, str | None], _HTTPBridgeSessionKey] = {}
         self._websocket_previous_response_account_index: dict[tuple[str, str | None, str | None], str] = {}
