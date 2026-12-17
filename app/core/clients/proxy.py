@@ -93,6 +93,7 @@ from app.core.openai.requests import (
     ResponsesRequest,
     hosted_computer_screenshot_count,
     hosted_computer_screenshot_note,
+    responses_input_uses_lite_tools,
     validate_compact_input_wire_budget,
 )
 from app.core.resilience.circuit_breaker import (
@@ -2712,10 +2713,7 @@ def _payload_uses_image_generation_tool(payload: Mapping[str, JsonValue]) -> boo
 
 
 def _payload_uses_responses_lite(payload: Mapping[str, JsonValue]) -> bool:
-    input_value = payload.get("input")
-    if not isinstance(input_value, list):
-        return False
-    return any(is_json_mapping(item) and item.get("type") == "additional_tools" for item in input_value)
+    return responses_input_uses_lite_tools(payload.get("input"), tools=payload.get("tools"))
 
 
 def _client_metadata_uses_responses_lite(client_metadata: Mapping[str, JsonValue]) -> bool:
@@ -2761,7 +2759,7 @@ def _normalize_responses_lite_websocket_client_metadata(
     for key in tuple(normalized):
         if key.lower() == CODEX_RESPONSES_LITE_WEBSOCKET_METADATA_KEY:
             del normalized[key]
-    if _payload_uses_responses_lite(payload) or (preserve_existing and existing_marker):
+    if _payload_uses_responses_lite(payload) or (preserve_existing and existing_marker and not payload.get("tools")):
         normalized[CODEX_RESPONSES_LITE_WEBSOCKET_METADATA_KEY] = "true"
     return normalized
 

@@ -370,7 +370,9 @@ def apply_api_key_enforcement(
                 payload._codex_lb_client_reasoning_effort = client_reasoning_effort
         normalize_upstream_model_alias(payload)
         if (
-            responses_input_uses_lite_tools(payload.input)
+            responses_input_uses_lite_tools(
+                payload.input, tools=payload.tools if isinstance(payload, ResponsesRequest) else None
+            )
             and _model_responses_lite_capability(
                 payload.model,
                 registry=registry or get_model_registry(),
