@@ -1509,8 +1509,12 @@ def _codex_trailing_context(item: dict[str, JsonValue]) -> bool:
         item.get("type") in (None, "message")
         and item.get("status") in (None, "completed")
         and item.get("phase") is None
-        and isinstance(metadata, dict)
-        and bool(metadata.get("content_item_kinds"))
+        and (
+            (isinstance(metadata, dict) and bool(metadata.get("content_item_kinds")))
+            # Native HTTP serializes the message id but may omit local annotations.
+            # Only the exact call manifest proves settlement, never this message.
+            or (metadata is None and item.get("type") == "message" and _is_nonblank_string(item.get("id")))
+        )
         and isinstance(content, list)
         and all(isinstance(part, dict) and part.get("type") == "input_text" for part in content)
     )
@@ -1735,7 +1739,7 @@ def project_codex_replay_input(
             elif "id" in raw[index]:
                 item["id"] = raw[index]["id"]
         if not historical and item.get("role") == "developer":
-            if pending_tool_calls and settled == pending_tool_calls.keys() and _codex_trailing_context(item):
+            if pending_tool_calls and settled == pending_tool_calls.keys() and _codex_trailing_context(raw[index]):
                 continue
             return None
         item.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD, None)

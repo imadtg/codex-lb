@@ -776,3 +776,7 @@ budget by one selection up to 64 total attempts within the original deadline.
 This does not extend retries for burst throttling, a stream with a response ID,
 an ambiguous failure or a pinned request. The selector still enforces API key
 and account policy. See [routing](../../../docs/routing.md).
+
+### Raw Codex handoff after an image
+
+Current-turn images still bypass the HTTP bridge. The first successful raw response records its newly issued turn token with the API key and logical thread in a bounded local index. A follow-up may use it to find the same account when the bridge has no owner yet. Restart, eviction and requests to another replica can lose this evidence. Missing evidence still cannot authorize cross-account replay. The native wire format may omit local annotations from ID-bearing developer text after a fully matched tool result.

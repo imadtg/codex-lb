@@ -2640,6 +2640,18 @@ class _HTTPBridgeStreamingMixin:
                         api_key=api_key,
                         fail_on_missing=False,
                     )
+            if (
+                codex_session_affinity
+                and not forwarded_request
+                and durable_lookup is None
+                and turn_state_owner_account_id is None
+                and request_state.preferred_account_id is None
+            ):
+                turn_state_owner_account_id = self._raw_turn_owners.lookup(
+                    raw_incoming_turn_state_header,
+                    api_key.id if api_key else None,
+                    _codex_backend_identity(headers).thread_selection_key,
+                )
             request_state.preferred_account_id = resolve_required_account_id(
                 ("bridge", request_state.preferred_account_id),
                 ("registered turn state", turn_state_owner_account_id),
