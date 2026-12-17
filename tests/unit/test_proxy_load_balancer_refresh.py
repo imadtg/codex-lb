@@ -2729,8 +2729,10 @@ async def test_paused_legacy_hard_owner_fails_closed_without_rebinding(monkeypat
         pytest.param(0, 100.0, False, ADDITIONAL_QUOTA_EXHAUSTED, id="exhausted"),
     ],
 )
+@pytest.mark.parametrize("partial", [False, True])
 async def test_select_account_handles_mapped_quota_when_account_catalog_omits_model(
     monkeypatch,
+    partial,
     recorded_at_offset_seconds: int | None,
     used_percent: float,
     expect_selection: bool,
@@ -2772,8 +2774,10 @@ async def test_select_account_handles_mapped_quota_when_account_catalog_omits_mo
     monkeypatch.setattr(
         "app.modules.proxy.load_balancer.get_model_registry",
         lambda: SimpleNamespace(
-            get_snapshot=lambda: SimpleNamespace(account_plans={account.id: "pro"}),
-            account_ids_for_model=lambda _model: frozenset(),
+            get_snapshot=lambda: SimpleNamespace(
+                account_plans={account.id: "pro"}, model_accounts={"gpt-5.3-codex-spark": frozenset({"peer"})}
+            ),
+            account_ids_for_model=lambda _model: None if partial else frozenset(),
             plan_types_for_model=lambda _model: frozenset({"pro"}),
         ),
     )
@@ -5047,3 +5051,29 @@ async def test_runtime_block_marker_preserved_while_cooldown_live_and_retired_on
     assert balancer._runtime[account.id].blocked_at is None
     assert balancer._runtime[account.id].quota_error_count == 0
     assert account.blocked_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known", [True, False])
+async def test_partial_catalog_preserves_only_known_model_omissions(monkeypatch, known):
+    account = _make_account("candidate")
+    repos = _single_account_repos(account)
+    registry = ModelRegistry(ttl_seconds=60)
+    model = registry.get_models_with_fallback()["gpt-5.4"]
+    catalogs = {"peer": ("plus", [model])}
+    if known:
+        catalogs[account.id] = ("plus", [])
+    await registry.update(
+        {"plus": [model]},
+        per_account_results=catalogs,
+        active_account_plans={"peer": "plus", account.id: "plus", "undiscovered": "plus"},
+    )
+    monkeypatch.setattr("app.modules.proxy.load_balancer.get_model_registry", lambda: registry)
+    monkeypatch.setattr("app.modules.proxy._service.support.get_model_registry", lambda: registry)
+    selection = await LoadBalancer(lambda: _repo_factory(*repos)).select_account(model=model.slug)
+    assert (selection.account is None) is known
+    session = cast(Any, SimpleNamespace(account=account, catalog_omission_quota_admission=None))
+    assert (
+        _http_bridge_session_supports_service_tier(session, request_model=model.slug, request_service_tier=None)
+        is not known
+    )

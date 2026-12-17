@@ -63,3 +63,5 @@ never stored. Keep the source's instruction and capability fields when importing
 models. Clients with a pinned `model_catalog_json` file need to refresh that file
 to receive catalog changes. Instruction projection does not infer namespace,
 WebSocket or Responses Lite support; those retain their existing contracts.
+
+A catalog refresh can leave some accounts unknown. For a model advertised by a peer, retain omissions from accounts with known catalogs on the same plan. Preserve plan fallback for unknown peers and require normal telemetry for separately metered exceptions, including bridge admission.
