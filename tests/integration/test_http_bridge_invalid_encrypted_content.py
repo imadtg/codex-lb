@@ -373,3 +373,26 @@ async def test_failed_reconnect_during_retry_preserves_original_rejection(async_
             if not reader.done():
                 reader.cancel()
         await asyncio.gather(*readers, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/v1/responses", "/backend-api/codex/responses"])
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_compaction_survives_ciphertext_rejection(async_client, monkeypatch, path, mixed):
+    first, second = _RejectsForeignCipherUpstream(), _RejectsForeignCipherUpstream()
+    await _install(async_client, monkeypatch, [first, second], "preserve_summary")
+    body = _body("preserve-summary", with_cipher=mixed)
+    summary = {"type": "compaction", "encrypted_content": OWN_CIPHER if mixed else FOREIGN_CIPHER}
+    body["input"].insert(0, summary)
+
+    _, events, raw = await _stream(async_client, body, path=path)
+
+    assert json.loads(first.sent_text[0])["input"][0] == summary
+    if mixed:
+        assert events[-1]["type"] == "response.completed"
+        assert len(second.sent_text) == 1
+        assert json.loads(second.sent_text[0])["input"][0] == summary
+        assert FOREIGN_CIPHER not in second.sent_text[0]
+    else:
+        assert "invalid_encrypted_content" in raw
+        assert not second.sent_text

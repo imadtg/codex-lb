@@ -788,3 +788,7 @@ A failed ciphertext reconnect can leave the original reader waiting on a socket 
 ### Native reattachment after a quota handoff
 
 A replacement account may accept several turns before a proxy restart loses the upstream connection. If that account rejects an ID the proxy supplied, excluding it can leave only the exhausted account. The native bridge keeps the healthy account in normal selection for the already verified, unanchored retry. The regression uses the real selector because a stub returning the same account regardless of exclusions can hide the failure.
+
+### Compaction during ciphertext recovery
+
+A generic rejection does not identify the failed item. A mixed request can lose optional reasoning on retry. Removing a compacted conversation would silently discard earlier user input.

@@ -2,7 +2,7 @@
 
 ### Requirement: HTTP bridge replays a turn rejected for encrypted reasoning
 
-When upstream rejects an HTTP bridge Responses request with `invalid_encrypted_content` before any client-visible output, with no other request pending on the bridge session and no earlier replay, the service MUST attempt one same-account replay without ciphertext-carrying reasoning, compaction, or compaction-summary items, and MUST NOT surface the rejection unless staging or reconnecting fails before sending.
+When upstream rejects an HTTP bridge Responses request with `invalid_encrypted_content` before any client-visible output, with no other request pending on the bridge session and no earlier replay, the service MUST attempt one same-account replay when encrypted reasoning is present, omitting only ciphertext-carrying reasoning items, and MUST NOT surface the rejection unless staging or reconnecting fails before sending.
 
 #### Scenario: Rejected turn is replayed without the rejected ciphertext
 
@@ -16,7 +16,7 @@ When upstream rejects an HTTP bridge Responses request with `invalid_encrypted_c
 
 ### Requirement: HTTP bridge drops ciphertext upstream already rejected
 
-The service MUST remember, for a bounded time and count, the ciphertext of a request upstream rejected with `invalid_encrypted_content`. Every later HTTP bridge send MUST drop input items carrying remembered ciphertext and MUST leave all other input items, including newer ciphertext, unchanged.
+The service MUST remember, for a bounded time and count, the reasoning ciphertext of a request upstream rejected with `invalid_encrypted_content`. Every later HTTP bridge send MUST drop reasoning items carrying remembered ciphertext and MUST leave all other input items, including newer ciphertext, unchanged.
 
 #### Scenario: Later turns drop known-rejected ciphertext before sending
 
@@ -25,9 +25,9 @@ The service MUST remember, for a bounded time and count, the ciphertext of a req
 
 ### Requirement: Unrecoverable encrypted-content rejections are forwarded
 
-The service MUST forward the upstream error unchanged when an `invalid_encrypted_content` rejection carries no ciphertext, follows client-visible output, or rejects the single replay, or when staging or reconnecting the single replay fails before sending, and when upstream returns any other error.
+The service MUST forward the upstream error unchanged when an `invalid_encrypted_content` rejection carries no reasoning ciphertext, follows client-visible output, or rejects the single replay, or when staging or reconnecting the single replay fails before sending, and when upstream returns any other error.
 
 #### Scenario: Rejection without ciphertext or after replay is forwarded
 
-- **WHEN** the rejected request carries no ciphertext, or its single replay is rejected again
+- **WHEN** the rejected request carries no reasoning ciphertext, or its single replay is rejected again
 - **THEN** the client receives the upstream `invalid_encrypted_content` error and no further replay is attempted

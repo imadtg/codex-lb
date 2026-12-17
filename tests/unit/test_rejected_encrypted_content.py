@@ -65,27 +65,34 @@ def test_body_is_byte_identical_when_nothing_matches() -> None:
     assert rec.strip_rejected(text) == (text, 0)
 
 
-def test_only_recorded_reasoning_and_compaction_ciphertext_is_dropped() -> None:
+def test_only_recorded_reasoning_is_dropped_even_when_summary_shares_digest() -> None:
     rejected = _body(
         MESSAGE,
         {"type": "reasoning", "summary": [], "encrypted_content": "gAAAA-a"},
         {"type": "compaction", "encrypted_content": "gAAAA-b"},
     )
-    assert rec.record_rejected(rejected) == 2
+    assert rec.record_rejected(rejected) == 1
 
     later = _body(
         MESSAGE,
         {"type": "reasoning", "encrypted_content": "gAAAA-a"},
         {"type": "compaction", "encrypted_content": "gAAAA-b"},
+        {"type": "compaction_summary", "encrypted_content": "gAAAA-a"},
         {"type": "reasoning", "encrypted_content": "gAAAA-new"},
         {"type": "message", "role": "assistant", "encrypted_content": "gAAAA-a"},
     )
     stripped, dropped = rec.strip_rejected(later)
 
-    assert dropped == 2
+    assert dropped == 1
     body = json.loads(stripped)
     assert body["model"] == "gpt-5.5"
-    assert [item.get("encrypted_content") for item in body["input"]] == [None, "gAAAA-new", "gAAAA-a"]
+    assert [item.get("encrypted_content") for item in body["input"]] == [
+        None,
+        "gAAAA-b",
+        "gAAAA-a",
+        "gAAAA-new",
+        "gAAAA-a",
+    ]
     assert body["input"][0] == MESSAGE
 
 
