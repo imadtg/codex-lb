@@ -792,3 +792,7 @@ A replacement account may accept several turns before a proxy restart loses the 
 ### Compaction during ciphertext recovery
 
 A generic rejection does not identify the failed item. A mixed request can lose optional reasoning on retry. Removing a compacted conversation would silently discard earlier user input.
+
+### Model catalog changes on resume
+
+Codex can temporarily fall back to standard tools and prepend a fresh copy of the base developer text. Recognize that copy only around the original bundle. Preserving the original prefix allows the same history to be verified after the model reappears.

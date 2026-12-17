@@ -1,0 +1,3 @@
+- [x] Reproduce a standard resume over a historical Lite prefix at both HTTP routes.
+- [x] Use current tool declarations across model enforcement and transports, keeping incremental trust scoped.
+- [x] Check ordinary Lite, standard, changed text and anchored traffic. Sync and validate the capability.

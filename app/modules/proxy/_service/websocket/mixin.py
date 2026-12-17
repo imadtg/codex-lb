@@ -3503,6 +3503,7 @@ class _WebSocketMixin:
         body_uses_responses_lite = _payload_uses_responses_lite(normalized_payload)
         trusted_incremental_responses_lite = bool(
             not body_uses_responses_lite
+            and not responses_payload.tools
             and continuity_state is not None
             and continuity_state.responses_lite_model == responses_payload.model
             and continuity_state.responses_lite_response_id is not None

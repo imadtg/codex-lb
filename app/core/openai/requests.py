@@ -365,7 +365,14 @@ def _normalize_responses_input_instructions_with_positions(
     # Codex deliberately places the Lite tool bundle and base instructions in
     # the input prefix. Keep that wire shape intact instead of lifting its
     # developer message into the top-level ``instructions`` field.
-    if responses_input_uses_lite_tools(input_value):
+    if _is_responses_lite_input(input_value):
+        if (
+            data.get("tools")
+            and not data.get("previous_response_id")
+            and not data.get("conversation")
+            and _has_duplicate_catalog_preface(input_value)
+        ):
+            return {**data, "input": input_value[1:]}, ()
         return data, ()
     keep_json_mentions = keep_json_mode_instructions and _requests_json_object_format(data.get("text"))
 
@@ -461,8 +468,41 @@ def _is_responses_lite_input(input_value: list[JsonValue]) -> bool:
     )
 
 
-def responses_input_uses_lite_tools(input_value: JsonValue) -> bool:
-    return is_json_list(input_value) and _is_responses_lite_input(input_value)
+def _has_duplicate_catalog_preface(items: list[JsonValue]) -> bool:
+    # On model lookup failure Codex can prepend the base text again, with
+    # a new id. Only this exact sandwich disappears when the model returns.
+    if len(items) < 4:
+        return False
+    copy, bundle, base = items[:3]
+    if not (is_json_mapping(copy) and is_json_mapping(bundle) and is_json_mapping(base)):
+        return False
+    if (
+        bundle.get("type") != "additional_tools"
+        or bundle.get("role") != "developer"
+        or not is_json_list(bundle.get("tools"))
+    ):
+        return False
+    for item in (copy, base):
+        if set(item) != {"type", "role", "id", "content"} or item["type"] != "message" or item["role"] != "developer":
+            return False
+        if not isinstance(item["id"], str) or not item["id"]:
+            return False
+    content = base["content"]
+    return (
+        copy["id"] != base["id"]
+        and copy["content"] == content
+        and is_json_list(content)
+        and len(content) == 1
+        and is_json_mapping(content[0])
+        and set(content[0]) == {"type", "text"}
+        and content[0]["type"] == "input_text"
+        and isinstance(content[0]["text"], str)
+    )
+
+
+def responses_input_uses_lite_tools(input_value: JsonValue, *, tools: JsonValue) -> bool:
+    # A bundle in retained history outlives the active transport mode.
+    return not tools and is_json_list(input_value) and _is_responses_lite_input(input_value)
 
 
 def _merge_responses_instructions(existing: str, extra_parts: list[str]) -> str:

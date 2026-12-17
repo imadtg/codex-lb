@@ -24865,3 +24865,54 @@ async def test_http_bridge_injected_anchor_grows_the_api_key_reservation_before_
     assert first_reserved[0] < anchored_budget
     # The anchored follow-up reaches the anchored budget before dispatch.
     assert follow_up_reserved == [anchored_budget]
+
+
+@pytest.mark.parametrize("route", ["/backend-api/codex/responses", "/v1/responses"])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_standard_tools_on_lite_catalog_resume(async_client, monkeypatch, route, changed):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    await _import_account(async_client, "acc_catalog", "catalog@example.com")
+    upstream = _FakeBridgeUpstreamWebSocket()
+
+    async def fresh(self, target, **kwargs):
+        return target
+
+    async def connect(*args, **kwargs):
+        return upstream
+
+    monkeypatch.setattr(proxy_module.ProxyService, "_ensure_fresh_with_budget", fresh)
+    monkeypatch.setattr(proxy_module, "connect_responses_websocket", connect)
+    base = {
+        "type": "message",
+        "role": "developer",
+        "id": "msg_base",
+        "content": [{"type": "input_text", "text": "be precise"}],
+    }
+    duplicate = {**base, "id": "msg_copy"}
+    if changed:
+        duplicate["content"] = [{"type": "input_text", "text": "new instructions"}]
+    history = [
+        {
+            "type": "additional_tools",
+            "id": "tools_old",
+            "role": "developer",
+            "tools": [{"type": "custom", "name": "shell"}],
+        },
+        base,
+        {"role": "user", "content": "continue"},
+    ]
+    body = {
+        "model": "gpt-5.6",
+        "instructions": "",
+        "input": [duplicate, *history],
+        "tools": [{"type": "web_search", "external_web_access": False}],
+        "parallel_tool_calls": True,
+        "stream": True,
+    }
+    events = await _collect_sse_events(async_client, route, json_body=body)
+    assert events[-1]["type"] == "response.completed"
+    sent = json.loads(upstream.sent_text[0])
+    assert "ws_request_header_x_openai_internal_codex_responses_lite" not in sent.get("client_metadata", {})
+    assert sent["tools"] == body["tools"]
+    assert sent["parallel_tool_calls"] is True
+    assert sent["input"] == (body["input"] if changed else history)
