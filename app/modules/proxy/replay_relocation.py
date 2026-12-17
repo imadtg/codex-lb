@@ -8,6 +8,7 @@ from typing import Literal
 
 from app.core.types import JsonValue
 from app.modules.proxy.replay_safety import (
+    project_codex_replay_input,
     project_durable_transcript_for_account_neutral_fresh_replay,
     responses_request_frame_payload,
 )
@@ -52,6 +53,15 @@ _SINGLE_ACCOUNT_ROUTING_STRATEGY = "single_account"
 
 
 @dataclass(frozen=True, slots=True)
+class VerifiedCodexPrefix:
+    """Evidence supplied only after the caller matched the raw stored prefix."""
+
+    stored_count: int
+    pending_tool_calls: Mapping[str, str]
+    hoisted_instruction_positions: Sequence[int] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RelocationInputs:
     """Everything the shared decision is allowed to look at."""
 
@@ -65,6 +75,7 @@ class RelocationInputs:
     session_identity_bound: bool = False
     durable_transcript: Sequence[object] | None = None
     current_request_text: str | None = None
+    codex_prefix: VerifiedCodexPrefix | None = None
     response_id: str | None = None
     spooled_event_count: int = 0
     seconds_since_dispatch: float | None = None
@@ -176,13 +187,9 @@ def _relocated_body(
 ) -> tuple[Mapping[str, JsonValue], RelocationSource] | RelocationDeclineReason:
     """The body another account can accept, or why none could be built.
 
-    There is one body and one way to reach it: the chain this proxy rebuilt,
-    joined to the input the client is sending now. The anchor does not choose
-    between the two. It cannot say what the client's input holds -- the proxy
-    injects anchors itself, and a client resending its history is byte-identical
-    to one whose thread genuinely began where that resend does -- so its only
-    job here is letting the walk prove the chain it was handed ends on the turn
-    this request continues.
+    Verified native resends must prove the caller's prefix and tool settlement.
+    Otherwise join the durable chain to the client's current input. The anchor
+    checks where that chain ends. It cannot distinguish full input from a delta.
 
     The source names what the dispatched body turned out to be rather than which
     material was offered. A join whose overlap consumed the whole chain
@@ -193,6 +200,24 @@ def _relocated_body(
     payload = _current_turn_payload(inputs)
     if payload is None:
         return "no_account_neutral_body"
+    if (prefix := inputs.codex_prefix) is not None:
+        # The caller has unlinked exactly the owner it verified. An unproven
+        # native body cannot fall through to a less restrictive projection.
+        if (
+            inputs.evidence != "definitive"
+            or inputs.durable_transcript
+            or _names_a_prior_response(payload.get("previous_response_id"))
+        ):
+            return "no_account_neutral_body"
+        items = project_codex_replay_input(
+            payload,
+            stored_count=prefix.stored_count,
+            pending_tool_calls=prefix.pending_tool_calls,
+            hoisted_instruction_positions=prefix.hoisted_instruction_positions,
+        )
+        if items is None:
+            return "no_account_neutral_body"
+        return {**payload, "input": items}, "client_input"
     transcript = inputs.durable_transcript or ()
     relocated = project_durable_transcript_for_account_neutral_fresh_replay(
         transcript,

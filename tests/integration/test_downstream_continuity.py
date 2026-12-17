@@ -726,9 +726,12 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
             detail = terminal["response"]["error"]
             assert detail["resets_at"] == early
             if route == NATIVE:
+                assert result.headers["x-codex-primary-reset-at"] == str(early)
+                assert result.headers["x-codex-primary-used-percent"] == "100"
                 assert detail["code"] == "insufficient_quota"
                 assert detail["type"] == "usage_limit_reached"
             else:
+                assert result.headers.get("x-codex-primary-reset-at") != str(early)
                 assert detail["code"] == "usage_limit_reached"
         return
     assert len(seen) == count + 1, result.text

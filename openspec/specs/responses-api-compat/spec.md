@@ -12689,6 +12689,24 @@ A verified native full resend after owner loss SHALL retain consecutive plain de
 - **WHEN** commentary replaces the final answer or the new user message is absent
 - **THEN** developer messages cannot authorize recovery
 
+### Requirement: Share the verified native handoff decision
+
+A native full resend SHALL require a verified prefix, ordered tool settlement and validated native controls. Missing evidence, visible output, account-bound files and unsettled tools MUST prevent a fresh move. A rejected native proof MUST NOT fall back to a weaker projection.
+
+#### Scenario: Verified transcript moves
+
+- **WHEN** the account declines before acceptance and the verified history includes an earlier answer
+- **THEN** the replacement receives the complete validated input without the old response anchor.
+
+### Requirement: Report an immediate Codex quota reset after response creation
+
+When a native Codex creation is immediately followed during startup by a confirmed subscription refusal with a usable future reset, the response SHALL expose the reset to Codex without replaying the accepted request. The proxy MUST preserve the original stream lifecycle, bound the wait and leave public Responses unchanged.
+
+#### Scenario: Created then immediately refused
+
+- **WHEN** a confirmed usage failure arrives in the bounded startup interval after creation
+- **THEN** the client gets a reset and one terminal failure for the original response.
+
 ### Requirement: Retain the successful Codex owner across HTTP bridge bypass
 
 A completed native raw response with a newly synthesized turn token SHALL bind the token to the successful account within the API key and thread. A matching bridge continuation MUST respect this owner. A failed request, another thread or another API key MUST NOT grant ownership. Verified native handoff MAY retain ID-bearing developer text without private annotations after exact settlement of every pending call. The text MUST NOT count as proof of settlement.

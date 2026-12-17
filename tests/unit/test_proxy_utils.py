@@ -62956,3 +62956,71 @@ async def test_compact_responses_native_dispatch_timeout_surfaces_account_neutra
     assert await service.drain_persistence_tasks(timeout_seconds=1)
     assert request_logs.calls[0]["error_code"] == "proxy_network_unavailable"
     assert request_logs.calls[0]["account_id"] == account_one.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["reset", "stale", "hidden", "slow", "cancel", "error", "end"])
+async def test_codex_creation_lookahead_preserves_stream_and_cleanup(case):
+    created = 'data: {"type":"response.created","response":{"id":"r"}}\n\n'
+    deadline = int(time.time()) + (-60 if case == "stale" else 3600)
+    error = {"type": "usage_limit_reached", "code": "usage_limit_reached", "resets_at": deadline}
+    terminal = "data: " + json.dumps({"type": "response.failed", "response": {"id": "r", "error": error}}) + "\n\n"
+    release = asyncio.Event()
+    reading = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def source():
+        try:
+            yield created
+            reading.set()
+            if case in ("slow", "cancel"):
+                await release.wait()
+            if case == "error":
+                raise RuntimeError("read failed")
+            if case != "end":
+                yield terminal
+        finally:
+            closed.set()
+
+    headers = {
+        "x-codex-secondary-used-percent": "100",
+        "x-codex-secondary-reset-at": str(deadline + 600),
+        "other": "yes",
+    }
+    original = dict(headers)
+    tasks = []
+    task = asyncio.create_task(
+        proxy_api._probe_stream_startup_error(
+            source(), codex_reset_headers=None if case == "hidden" else headers, handoff_task_sink=tasks
+        )
+    )
+    if case == "cancel":
+        await reading.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert closed.is_set() and all(t.done() for t in tasks)
+        return
+    stream, refusal = await asyncio.wait_for(task, timeout=1)
+    assert refusal is None
+    if case == "hidden":
+        assert not reading.is_set()
+    if case == "slow":
+        assert len(tasks) == 1 and not tasks[0].done()
+    release.set()
+    assert await anext(stream) == created
+    if case == "error":
+        with pytest.raises(RuntimeError, match="read failed"):
+            await anext(stream)
+    else:
+        assert [item async for item in stream] == ([] if case == "end" else [terminal])
+    assert closed.is_set()
+    assert all(t.done() for t in tasks)
+    if case == "reset":
+        assert headers == {
+            "x-codex-primary-used-percent": "100",
+            "x-codex-primary-reset-at": str(deadline),
+            "other": "yes",
+        }
+    else:
+        assert headers == original

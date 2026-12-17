@@ -281,6 +281,7 @@ from app.modules.proxy.continuity import (
     resolve_required_account_id,
     without_http_bridge_session_affinity_headers,
 )
+from app.modules.proxy.continuity_diagnostics import record_continuity_decision
 from app.modules.proxy.durable_bridge_coordinator import DurableBridgeLookup
 from app.modules.proxy.durable_bridge_repository import (
     durable_bridge_api_key_scope,
@@ -291,11 +292,11 @@ from app.modules.proxy.durable_bridge_runtime import http_bridge_owner_process_e
 from app.modules.proxy.helpers import (
     _normalize_error_code,
 )
+from app.modules.proxy.replay_relocation import RelocationInputs, VerifiedCodexPrefix, decide_relocation
 from app.modules.proxy.replay_safety import (
     AccountNeutralReplayProjection,
     codex_replay_controls,
     input_prefix_fingerprints,
-    project_codex_replay_input,
     project_codex_unanchored_input,
     project_responses_input_for_account_neutral_fresh_replay,
     responses_input_suffix_has_response_owned_prefix_settling_output_ids,
@@ -676,6 +677,36 @@ def _http_bridge_durable_owner_is_dead(
     owner_instance_is_dead = lookup.owner_instance_id is not None and lookup.owner_instance_id != current_instance
     process_epoch_is_dead = previous_process_epoch is not None and previous_process_epoch != current_process_epoch
     return owner_instance_is_dead or process_epoch_is_dead or not lookup.lease_is_active(now=utcnow())
+
+
+def _verified_codex_resend(
+    fresh: ResponsesRequest,
+    *,
+    stored_count: int,
+    pending_tool_calls: Mapping[str, str],
+) -> ResponsesRequest | None:
+    """Prepare a candidate for definitive rejection only. Dispatch still requires the operation fence."""
+    verdict = decide_relocation(
+        RelocationInputs(
+            transport="http_bridge",
+            payload=fresh.to_replay_safety_payload(),
+            evidence="definitive",
+            codex_prefix=VerifiedCodexPrefix(
+                stored_count,
+                pending_tool_calls,
+                fresh._codex_lb_hoisted_instruction_positions,
+            ),
+        )
+    )
+    record_continuity_decision(
+        stage="payload_portability",
+        reason="verified_projection_retained" if verdict.movable else "projection_rejected",
+        stored_count=stored_count,
+        input_count=len(fresh.input) if isinstance(fresh.input, list) else None,
+    )
+    if verdict.body is None:
+        return None
+    return fresh.model_copy(update={"input": verdict.body["input"]})
 
 
 def _model_switch_instructions_have_context(payload: ResponsesRequest, stored_count: int) -> bool:
@@ -3109,13 +3140,11 @@ class _HTTPBridgeStreamingMixin:
             # Recheck raw result IDs against the native proof before stripping
             # any item IDs. A matching raw prefix alone cannot authorize replay.
             fresh = _http_bridge_payload_without_previous_response_id(payload)
-            items = project_codex_replay_input(
-                fresh.to_replay_safety_payload(),
+            return _verified_codex_resend(
+                fresh,
                 stored_count=durable_full_resend_anchor_count,
                 pending_tool_calls=durable_lookup.latest_pending_tool_calls,
-                hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
             )
-            return fresh.model_copy(update={"input": items}) if items is not None else None
 
         def owner_unavailable_allows_account_neutral_replay(exc: ProxyResponseError) -> bool:
             nonlocal durable_full_resend_fresh_payload
@@ -3284,16 +3313,15 @@ class _HTTPBridgeStreamingMixin:
                 raise ProxyResponseError(
                     502, _http_bridge_owner_lookup_unavailable_error_envelope(), local_pre_dispatch_refusal=True
                 ) from exc
-            portable_items = None
+            portable = None
             if history is not None and _model_switch_instructions_have_context(payload, history.input_count):
-                portable_items = project_codex_replay_input(
-                    payload.to_replay_safety_payload(),
+                portable = _verified_codex_resend(
+                    payload,
                     stored_count=history.input_count,
                     pending_tool_calls=history.pending_tool_calls,
-                    hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
                 )
-            if portable_items is not None:
-                durable_full_resend_fresh_payload = payload.model_copy(update={"input": portable_items})
+            if portable is not None:
+                durable_full_resend_fresh_payload = portable
                 preferred_account_has_continuity_provenance = False
                 switch_to_account_neutral_replay(
                     event="portable_history_fresh_resend",

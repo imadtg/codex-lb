@@ -7044,6 +7044,8 @@ async def _stream_responses(
         if include_rate_limit_headers
         else {}
     )
+    # Startup reset hints are per response. Never update shared quota snapshots.
+    rate_limit_headers = dict(rate_limit_headers)
     effective_headers = forwarded_headers or request.headers
     preserve_native_failure_lifecycle = not enforce_openai_sdk_contract and _is_native_codex_request(effective_headers)
     bridge_active = await _http_bridge_active_for_request(
@@ -7249,6 +7251,13 @@ async def _stream_responses(
                 capacity_wait_event=capacity_wait_event,
                 capacity_ready_event=capacity_ready_event,
                 handoff_task_sink=startup_handoff_tasks,
+                codex_reset_headers=(
+                    rate_limit_headers
+                    if codex_stream
+                    and include_rate_limit_headers
+                    and (rate_limit_headers or not await _hide_upstream_quota_for_api_key_clients(api_key))
+                    else None
+                ),
                 service_cleanup_ready_event=(
                     responses_service_cleanup_ready_event if forwarded_request and reservation is not None else None
                 ),
@@ -8363,6 +8372,7 @@ async def _probe_stream_startup_error(
     stream: AsyncIterator[str],
     *,
     convert_event_errors: bool = False,
+    codex_reset_headers: dict[str, str] | None = None,
     selector_refusal_headers: dict[str, str] | None = None,
     timeout_seconds: float | None = None,
     capacity_wait_event: asyncio.Event | None = None,
@@ -8487,6 +8497,39 @@ async def _probe_stream_startup_error(
         if callable(aclose):
             await aclose()
         return _prepend_first(None, stream), first_error
+    if (
+        codex_reset_headers is not None
+        and handoff_task_sink is not None
+        and (_parse_sse_payload(first) or {}).get("type") == "response.created"
+    ):
+        # Codex consumes limits from HTTP headers. After creation a 429 would
+        # lose the accepted response, and SSE insufficient_quota loses its reset.
+        # Peek once, retaining the same task for normal streaming and teardown.
+        following = _create_first_stream_probe_task(stream, scheduler=scheduler)
+        handoff_task_sink.append(following)
+        if (
+            await _wait_for_first_stream_probe(
+                following,
+                timeout_seconds=min(0.05, timeout_seconds),
+                capacity_wait_event=None,
+                scheduler=scheduler,
+                clock=clock,
+            )
+            and not following.cancelled()
+            and following.exception() is None
+        ):
+            terminal = _stream_event_error_envelope(following.result())
+            if terminal is not None and terminal.error is not None:
+                refusal = UsageRefusal.from_openai(terminal.error, now=clock.time())
+                if refusal is not None and refusal.resets_at is not None and refusal.resets_at > clock.time():
+                    # This refusal describes the pool. Mixing in cached windows
+                    # can make clients wait for an unrelated, later reset.
+                    for name in tuple(codex_reset_headers):
+                        if name.lower().startswith(("x-codex-primary-", "x-codex-secondary-")):
+                            del codex_reset_headers[name]
+                    codex_reset_headers["x-codex-primary-used-percent"] = "100"
+                    codex_reset_headers["x-codex-primary-reset-at"] = str(refusal.resets_at)
+        return _prepend_first(first, _prepend_first_task(following, stream)), None
     return _prepend_first(first, stream), None
 
 

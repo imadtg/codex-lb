@@ -41,3 +41,31 @@ The [handoff and failure requirements](../openspec/specs/responses-api-compat/sp
 For an app-server check, use disposable accounts, a loopback endpoint and default client retries. Run two turns. Include the first assistant message in a completed output item so the follow-up contains the full history. Check both the number of HTTP requests and which accounts received them. An early refusal should produce a typed 429 with the earliest known reset. A refusal after creation must end the stream without sending the turn again. Codex can report that late failure as a usage limit while omitting the reset in its notification. T3 may then need an exhausted usage snapshot to offer “Resume at reset.”
 
 Run the snapshot contention tests separately on a disposable file-backed SQLite store. See the [local writer requirement](../openspec/specs/query-caching/spec.md#requirement-sqlite-snapshot-generation-writes-share-local-writer-admission).
+
+## What survived the rebuild
+
+The [October tree](https://github.com/imadtg/codex-lb/tree/8b56314d0) is still reachable through `fix/pre-rebuild-downstream-20261213`. Its 36 commits changed 193 files relative to the common base. The reconstruction omitted useful evidence, including all eleven new scripts and both guides. The old branch did not change AGENTS.md or .agents. Its historical change records remain accessible in the [old OpenSpec archive](https://github.com/imadtg/codex-lb/tree/8b56314d0/openspec/changes/archive).
+
+- The two guides, ten original redacted evidence files, eleven scripts, scenario catalog and SQLite pressure fixture are back. See [replay experiments](continuity-replay-relaxations.md) for the new controlled trials and [capacity retries](capacity-retry.md) for the historical design.
+- The [observability contract](../openspec/specs/proxy-runtime-observability/spec.md) covers bounded evidence. Failed selection and native projection emit decision categories. The recovered timeline reader understands additional historical events. This version does not emit the full historical candidate or mutation trail.
+- The former SQLite writer readiness check and driver ownership work remain separate. The old probes used different transaction and cancellation paths. Validate them on disposable SQLite state before porting them. Do not infer writer health from an HTTP readiness check alone.
+- The fork-only account summary endpoint remains retired. The hub switched to dashboard account discovery. The active replay contract also keeps strict history and file checks even where older experiments relaxed them.
+
+### Reproduce without live accounts
+
+Use an isolated checkout with disposable test state as described in AGENTS.md. Run the scripts as modules from the repository root. Keep artifacts private. Start with an empty artifact directory.
+
+```sh
+uv run --frozen python -m scripts.compare_continuity_process --checkout "$PWD" --artifact "${LAB:?set LAB to a disposable directory}/results" \
+  --variant quota_bridge_healthy --variant quota_bridge_plain_prefix \
+  --variant quota_bridge_commentary_tool --variant quota_bridge_commentary_tool_missing_output \
+  --variant quota_bridge_visible_failure --variant quota_bridge_turn_state_changed_prefix
+```
+
+The healthy control should stay on its initial account. The complete, refused turns should move. Missing results, visible work and a changed prefix should prevent replay. For individual checks use `scripts.diagnose_continuity` on synthetic input and `scripts.continuity_timeline` on a private log export. Neither command proves dispatch safety. Use `scripts.probe_codex_reconnect` to exercise an installed client against a test endpoint. The paired Free-account experiment in the [replay guide](continuity-replay-relaxations.md) is a separate live test.
+
+### Limits of recovery
+
+A raw screenshot turn can issue a proxy token before a bridge exists. The proxy remembers the successful account within the API key and logical thread until the local index evicts it or the process exits. A fully repeated, verified tool result can include ID-bearing developer text without the annotations in the local Codex transcript. A changed call or missing result still blocks replay.
+
+For an immediate quota failure after creation, the native route waits up to 50 ms for one more frame. A confirmed future reset replaces cached window hints on that response. Later stream failures cannot update HTTP headers. Check the app-server rate-limit update separately from the T3 interface. Never infer a reset time from an ownership error.

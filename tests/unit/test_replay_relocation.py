@@ -1159,3 +1159,32 @@ def test_the_shipped_item_bound_refuses_a_transcript_that_exceeds_it_in_total() 
     refused = _relocation_of(_linked_chain(3, stored_items=items_per_turn))
 
     assert (refused.movable, refused.decline_reason) == (False, "no_account_neutral_body")
+
+
+@pytest.mark.parametrize("transport", _TRANSPORTS)
+def test_verified_codex_relocation_preserves_only_proven_input(transport: RelocationTransport) -> None:
+    from app.modules.proxy.replay_relocation import VerifiedCodexPrefix
+
+    user: dict[str, JsonValue] = {"role": "user", "content": "Question"}
+    answer: dict[str, JsonValue] = {
+        "role": "assistant",
+        "phase": "final_answer",
+        "content": [{"type": "output_text", "text": "Answer"}],
+    }
+    inputs = RelocationInputs(
+        transport=transport,
+        evidence="definitive",
+        codex_prefix=VerifiedCodexPrefix(1, {}),
+        payload={"input": [user, {**answer, "id": "msg_old"}, user]},
+    )
+    assert decide_relocation(inputs).body == {"input": [user, answer, user]}
+    for invalid in (
+        replace(inputs, downstream_output_visible=True),
+        replace(inputs, input_file_pinned=True),
+        replace(inputs, response_id="resp_already_started"),
+        replace(inputs, evidence="ambiguous", seconds_since_dispatch=1, arms_side_effect_replay_dedupe=True),
+        replace(inputs, payload={"input": [user, user]}),
+        replace(inputs, payload={**inputs.payload, "previous_response_id": "resp_other"}),
+        replace(inputs, codex_prefix=VerifiedCodexPrefix(1, {"unsettled": "function_call"})),
+    ):
+        assert not decide_relocation(invalid).movable
