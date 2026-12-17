@@ -796,3 +796,7 @@ A generic rejection does not identify the failed item. A mixed request can lose 
 ### Model catalog changes on resume
 
 Codex can temporarily fall back to standard tools and prepend a fresh copy of the base developer text. Recognize that copy only around the original bundle. Preserving the original prefix allows the same history to be verified after the model reappears.
+
+### Native resume context
+
+A catalog fallback can insert environment updates between the final answer and the next user. For evidence and reproducible synthetic checks see [the continuity lab](../../../docs/continuity-lab.md).

@@ -1,0 +1,41 @@
+# Testing conversation handoff
+
+[Responses compatibility](../openspec/specs/responses-api-compat/spec.md) owns the replay rules. The [experiment ledger](continuity-replay-relaxations.md) distinguishes retained information from requests the provider merely accepts.
+
+## Why keep both the transcript and the anchor?
+
+Codex can resume with a full transcript. Keep that as the recovery source whenever the proxy can verify it. A healthy previous-response anchor still avoids uploading a long history and keeps access to owner-side state. Prompt caching is a separate optimization. We did not measure cache hit rates.
+
+The [upstream relocation decision](https://github.com/Soju06/codex-lb/blob/bf7afb5d2c2a18d5b7277c6b237c58e6124b761f/app/modules/proxy/replay_relocation.py) already distinguishes client input from durable history and definitive rejection from ambiguous delivery. A client may send only the last tool result, a file may belong to one account, or a disconnected request may already have executed. No amount of visible text alone establishes which operation ran. Keep identity, settlement and dispatch evidence separate from the wire representation.
+
+In the December 17 incident a usage reset was scheduled. On resume Codex reported missing model metadata. The proxy recorded both history mismatches and rejection of a Lite request containing standard tools. No original request bodies were retained. Codex 0.178.0 reproduced both ingredients on loopback. It prepended a second copy of the developer text, kept the original tool bundle and declared standard tools. The duplicate disappeared and a later bundle appeared on catalog recovery.
+
+The active catalog controls signaling. Preserve the historical bundle. Collapse only the exact duplicated preface. On a verified native resend a completed assistant answer can be followed by validated local updates before the next user. The proof ignores those updates and the wire retains them. The generic v1 surface cannot borrow native session evidence. A changed prefix, missing manifest, commentary alone or unpaired result cannot authorize replay.
+
+## Run offline
+
+Use an isolated environment. The comparison creates disposable copies and binds separate databases. The optional CLI fixtures require an installed client, a trusted model catalog and no live accounts.
+
+```sh
+state=$(mktemp -d)
+export CODEX_LB_DATA_DIR="$state"
+export CODEX_LB_DATABASE_URL="sqlite+aiosqlite:///$state/test.db"
+export CODEX_LB_TEST_DATABASE_URL="$CODEX_LB_DATABASE_URL"
+export CODEX_LB_ENCRYPTION_KEY_FILE="$state/lab.key"
+uv run --frozen python scripts/compare_downstream.py --lab-only --upstream upstream/main
+uv run --frozen pytest tests/unit/test_continuity_*.py tests/simulation
+uv run --frozen python -m scripts.probe_catalog_resume
+LAB_CODEX="$(command -v codex)" uv run --frozen pytest tests/integration/test_continuity_client.py
+```
+
+For the mobile checks also export `LAB_T3` as an absolute trusted T3 source root, `LAB_BUN` as the Bun executable and `LAB_EFFECT` as the installed Effect package directory. The [checker](../scripts/check_t3_recovery.ts) executes selected source from that checkout. It was exercised with T3 source 958c26f0 and Effect 4.1.5. It uses Codex app-server notifications, the server reset functions and the actual mobile recovery card with stubbed native views, clocks and command dispatch. It checks absent, elapsed, late and known resets, scheduling and cancellation. It does not run a live scheduler, authenticate a mobile device or prove the next request will succeed.
+
+For another proxy use the [loopback driver](continuity-driver.md). Keep the separate [incident tests](../tests/integration/test_downstream_continuity.py) for owner loss, altered prefixes, oversize history, post-acceptance failure, file pinning, API key scope, forced HTTP and direct WebSockets. The [process scenarios](../tests/fixtures/continuity_scenarios.json) cover restart, ambiguous delivery and multi-hop recovery. The virtual scheduler tests races and cleanup. The new generated history suite checks the production validator over 500 deterministic examples and shrinks failures. These layers do not substitute for each other.
+
+## December 17 comparison
+
+On the fork candidate all nine named and five seeded conversations passed. On upstream bf7afb5d2 only the accepted, visible and cipher sequences passed. The cipher sequence exercises anchored history. The separate [mixed and summary-only rejection tests](../tests/integration/test_http_bridge_invalid_encrypted_content.py) force the actual encrypted body through the rejection path. Passing the anchored case alone does not establish summary preservation.
+
+These cases target known incidents. A failure means the proxy missed a specific downstream expectation. Several seeds can exercise the same underlying fault. The results cannot estimate a production failure rate.
+
+Real Codex app-server completed the spare-account handoff and the three-turn handoff followed by a stale ID. It reported exhaustion both before and after acceptance. A single client connection drop before dispatch produced a retry and one successful upstream submission. A sustained outage can exhaust the client's retry budget. A transport error after dispatch does not by itself prove retrying is safe.

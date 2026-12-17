@@ -1487,6 +1487,9 @@ def _codex_tools_are_local(tools: JsonValue) -> bool:
                 or not isinstance(declaration.pop("defer_loading"), bool)
             ):
                 return False
+            if declaration.get("type") == "web_search" and "external_web_access" in declaration:
+                if not isinstance(declaration.pop("external_web_access"), bool):
+                    return False
             if not _tool_declaration_is_account_neutral(declaration):
                 return False
     return True
@@ -1690,6 +1693,10 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
     return wire
 
 
+def _completed_codex_answer(item: JsonValue) -> bool:
+    return isinstance(item, dict) and _is_retained_response_message(item) and item.get("phase") != "commentary"
+
+
 def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
     """Require a complete user/assistant exchange followed by a fresh user turn.
 
@@ -1701,10 +1708,7 @@ def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonVal
         return None
     # A completed turn must directly precede the follow-up. A much older
     # answer cannot prove a subsequent compaction or tool turn is complete.
-    if len(wire) < 3:
-        return None
-    answer = wire[-2]
-    if not isinstance(answer, dict) or not _is_retained_response_message(answer) or answer.get("phase") == "commentary":
+    if len(wire) < 3 or not _completed_codex_answer(wire[-2]):
         return None
     if not any(
         isinstance(item, dict) and item.get("role") == "user" and item.get("type") in (None, "message")
@@ -1718,6 +1722,22 @@ def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonVal
         if controls is None or not responses_payload_is_account_neutral_fresh_replay(controls):
             return None
     return wire
+
+
+def _codex_followup_context(raw: list[dict[str, JsonValue]], stored_count: int) -> range:
+    """Only context strictly between a new completed answer and a user is transparent."""
+    end = len(raw) - 1
+    if raw[end].get("role") != "user":
+        return range(0)
+    start = end
+    while start > stored_count and raw[start - 1].get("role") == "developer":
+        update = raw[start - 1]
+        if not _codex_trailing_context(update):
+            return range(0)
+        start -= 1
+    if start <= stored_count or start == end or not _completed_codex_answer(raw[start - 1]):
+        return range(0)
+    return range(start, end)
 
 
 def project_codex_replay_input(
@@ -1736,6 +1756,7 @@ def project_codex_replay_input(
     if wire is None or not 0 < stored_count < len(wire):
         return None
     raw = cast(list[dict[str, JsonValue]], payload["input"])
+    context = _codex_followup_context(raw, stored_count) if pending_tool_calls == {} else range(0)
     proof: list[JsonValue] = []
     prefix_size = 0
     repeated: set[str] = set()
@@ -1775,7 +1796,9 @@ def project_codex_replay_input(
             elif "id" in raw[index]:
                 item["id"] = raw[index]["id"]
         if not historical and item.get("role") == "developer":
-            if pending_tool_calls and settled == pending_tool_calls.keys() and _codex_trailing_context(raw[index]):
+            if index in context or (
+                pending_tool_calls and settled == pending_tool_calls.keys() and _codex_trailing_context(raw[index])
+            ):
                 continue
             return None
         item.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD, None)

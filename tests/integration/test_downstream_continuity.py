@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import pytest
 from sqlalchemy import select, update
@@ -676,6 +677,7 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     "case",
     [
         "single",
+        "catalog",
         "earlier_owner",
         "earlier_spare",
         "type_only",
@@ -706,7 +708,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
                 seen.append((self.account, json.loads(text)))
                 return await super().send_text(text)
             seen.append((self.account, json.loads(text)))
-            if len(seen) == 3 and case == "healthy":
+            if len(seen) == 3 and case in ("healthy", "catalog"):
                 return await super().send_text(text)
             self.sent_text.append(text)
             detail = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
@@ -744,7 +746,18 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
     monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
 
+    base = {
+        "type": "message",
+        "role": "developer",
+        "id": "msg_base",
+        "content": [{"type": "input_text", "text": "instructions"}],
+    }
+    search = {"type": "web_search", "external_web_access": False}
+
     async def send(items, metadata):
+        fallback = case == "catalog" and metadata["turn_id"] == "two"
+        if fallback:
+            items = [{**base, "id": "msg_copy"}, *items]
         return await async_client.post(
             route,
             headers={
@@ -760,6 +773,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
                 "instructions": "Continue.",
                 "stream": True,
                 "input": items,
+                **({"tools": [search]} if fallback else {}),
                 "client_metadata": metadata,
             },
         )
@@ -771,7 +785,13 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         "root_turn_id": "root",
         "x-codex-turn-metadata": "{}",
     }
-    history = [{"role": "user", "content": "Start."}]
+    history: list[dict[str, Any]] = [{"role": "user", "content": "Start."}]
+    if case == "catalog":
+        history = [
+            {"role": "developer", "type": "additional_tools", "tools": [{"type": "custom", "name": "shell"}]},
+            base,
+            *history,
+        ]
     first = _completed(await send(history, metadata))
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     metadata["turn_id"] = "two"
@@ -780,9 +800,18 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     if case == "unknown":
         metadata["unknown"] = "x"
     history.extend([*first["output"], {"role": "user", "content": "Next."}])
+    if case == "catalog":
+        history[-1:-1] = [
+            {**base, "id": f"msg_update{i}", "content": [{"type": "input_text", "text": f"update {i}"}]}
+            for i in range(3)
+        ]
     result = await send(history, metadata)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     assert seen[0][0] == seen[1][0]
+    if case == "catalog" and route != NATIVE:
+        # /v1 lacks native Codex session affinity and cannot claim this proof.
+        assert len(seen) == 2 and result.status_code == 502
+        return
     if case in ("malformed", "unknown", "accepted"):
         assert len(seen) == 2
         if case == "accepted":
@@ -806,7 +835,10 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         assert seen[2][0] != seen[1][0]
         assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
         assert "previous_response_id" not in seen[2][1]
-    if case == "healthy":
+    if case == "catalog":
+        assert seen[-1][1]["tools"] == [search]
+        assert [x["content"] for x in seen[-1][1]["input"][-4:]] == [x["content"] for x in history[-4:]]
+    if case in ("healthy", "catalog"):
         _completed(result)
     elif case == "local":
         # Native streams can commit a keepalive before the spare rejects the payload.
@@ -827,7 +859,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()
         # The refused attempt releases its reservation before recovery
         # acquires another. Only successful turns can consume quota.
-        assert sum(r.status == "finalized" for r in reservations) == 1 + int(case == "healthy"), [
+        assert sum(r.status == "finalized" for r in reservations) == 1 + int(case in ("healthy", "catalog")), [
             r.status for r in reservations
         ]
         assert all(r.status in ("released", "finalized") for r in reservations)

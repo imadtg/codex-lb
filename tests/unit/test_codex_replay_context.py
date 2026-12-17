@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -176,3 +177,64 @@ def test_native_search_requires_a_separate_answer():
 )
 def test_native_search_refuses_unverified_state(records):
     assert project_codex_unanchored_input({"input": [USER, *records, ANSWER, USER]}) is None
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "commentary",
+        "pending",
+        "answer_in_prefix",
+        "missing_id",
+        "option",
+        "file",
+        "summary",
+        "no_user",
+        "missing_manifest",
+        "scoped_bundle",
+    ],
+)
+def test_resume_context_cannot_supply_missing_proof(invalid):
+    update = {"type": "message", "role": "developer", "id": "msg_update", "content": [TEXT]}
+    answer = {**COMMENT, "phase": "final_answer"}
+    search = {"type": "web_search", "external_web_access": True}
+    items = [USER, answer, update, USER]
+    payload: dict[str, Any] = {"input": items, "tools": [search]}
+    assert project_codex_replay_input(payload, stored_count=1, pending_tool_calls={}) is not None
+    if invalid == "commentary":
+        items[1] = COMMENT
+    elif invalid == "pending":
+        items.insert(2, CALL)
+    elif invalid == "missing_id":
+        del update["id"]
+    elif invalid == "option":
+        search["external_web_access"] = 1
+    elif invalid == "file":
+        search["file_id"] = "file_private"
+    elif invalid == "summary":
+        items[1] = COMPACTION
+    elif invalid == "scoped_bundle":
+        items[2] = {
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [{"type": "file_search", "vector_store_ids": ["private"]}],
+        }
+    elif invalid == "no_user":
+        items.pop()
+    assert (
+        project_codex_replay_input(
+            payload,
+            stored_count=2 if invalid == "answer_in_prefix" else 1,
+            pending_tool_calls=None if invalid == "missing_manifest" else {},
+        )
+        is None
+    )
+
+
+def test_restore_lite_catalog_between_answer_and_user():
+    bundle = {"type": "additional_tools", "role": "developer", "tools": [{"type": "custom", "name": "shell"}]}
+    update = {"type": "message", "role": "developer", "id": "msg_1", "content": [TEXT]}
+    items: list[Any] = [USER, {**COMMENT, "phase": "final_answer"}, bundle, update, USER]
+    assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) == [
+        {k: v for k, v in item.items() if k != "id"} for item in items
+    ]

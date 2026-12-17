@@ -1,0 +1,4 @@
+- [x] Reproduce the catalog fallback during a quota handoff and check changed or incomplete histories.
+- [x] Share the native follow-up boundary and retain the unmodified wire items.
+- [x] Exercise synthetic conversation sequences and isolated real client recovery.
+- [x] Document repeatable probes and limitations. Sync and validate the capability.
