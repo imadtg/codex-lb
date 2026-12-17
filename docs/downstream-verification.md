@@ -36,6 +36,8 @@ Forced HTTP probes cover both HTTP 429 and first-event quota rejection across si
 
 ### Codex quota recovery
 
+When a reconnect loses an ID added by the proxy, the [native HTTP retry](../openspec/specs/responses-api-compat/spec.md#requirement-verified-same-owner-stale-anchor-replacement-remains-owner-bound) can still use that account. Test with one exhausted account and one eligible account, a closed bridge and a completed tool result. The replacement must send the verified history once without the stale ID. A real quota refusal still excludes its account.
+
 The [handoff and failure requirements](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-the-terminal-usage-refusal-across-attempts) cover native HTTP, public Responses and direct WebSocket turns. Exercise one spent owner, a healthy replacement, two spent accounts in each reset order and an unrelated denial. Include native root turn metadata and verify the next request retains it. A changed prefix or an unfinished tool exchange must remain protected.
 
 For an app-server check, use disposable accounts, a loopback endpoint and default client retries. Run two turns. Include the first assistant message in a completed output item so the follow-up contains the full history. Check both the number of HTTP requests and which accounts received them. An early refusal should produce a typed 429 with the earliest known reset. A refusal after creation must end the stream without sending the turn again. Codex can report that late failure as a usage limit while omitting the reset in its notification. T3 may then need an exhausted usage snapshot to offer “Resume at reset.”

@@ -5372,6 +5372,7 @@ class _HTTPBridgeStreamingMixin:
                         else None
                     ),
                 )
+                fresh_replay_excluded_account_ids.update(request_state.excluded_account_ids)
                 if quota_rejected_full_resend:
                     fresh_replay_excluded_account_ids.add(session.account.id)
                 switch_to_account_neutral_replay(
@@ -5382,6 +5383,15 @@ class _HTTPBridgeStreamingMixin:
                     if quota_rejected_full_resend
                     else "outcome=stale_anchor_rejected_account_neutral_replay",
                     preserve_operation=True,
+                    # A lost proxy-injected reference after reconnect says
+                    # nothing about the account's ability to take a fresh turn.
+                    exclude_failed_owner=not (
+                        previous_response_rejected_full_resend
+                        and codex_session_affinity
+                        and not forwarded_request
+                        and payload.previous_response_id is None
+                        and request_state.proxy_injected_previous_response_id
+                    ),
                 )
                 recovery_path = "local_previous_response_fresh_replay"
                 retry_payload = effective_payload

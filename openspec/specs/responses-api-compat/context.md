@@ -784,3 +784,7 @@ Current-turn images still bypass the HTTP bridge. The first successful raw respo
 The native full-history path shares the relocation decision with the existing durable path. Its exact prefix and tool evidence are checked separately from the execution fence. A startup quota refusal immediately after creation can still supply HTTP reset headers during a bounded one-event lookahead. Once the headers leave the proxy, SSE cannot revise them.
 
 A failed ciphertext reconnect can leave the original reader waiting on a socket that lost its session registry entry. Once the original error is delivered, the normal drain path owns cleanup. The guard checks socket identity so that a replacement remains independent.
+
+### Native reattachment after a quota handoff
+
+A replacement account may accept several turns before a proxy restart loses the upstream connection. If that account rejects an ID the proxy supplied, excluding it can leave only the exhausted account. The native bridge keeps the healthy account in normal selection for the already verified, unanchored retry. The regression uses the real selector because a stub returning the same account regardless of exclusions can hide the failure.

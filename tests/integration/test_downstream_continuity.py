@@ -6,14 +6,14 @@ import json
 import time
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 import app.core.clients.proxy as core_proxy
 import app.modules.proxy.service as proxy
 from app.core.clients.proxy import ProxyResponseError
 from app.core.clients.proxy_websocket import UPSTREAM_WEBSOCKET_TRANSPORT_FAILURE_DETAIL
 from app.core.errors import openai_error
-from app.db.models import ApiKeyUsageReservation, HttpBridgeSessionRecord
+from app.db.models import Account, AccountStatus, ApiKeyUsageReservation, HttpBridgeSessionRecord
 from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from app.modules.proxy._service import support as proxy_support
@@ -32,6 +32,7 @@ from tests.integration.test_http_responses_bridge import (
     _FakeUpstreamMessage,
     _import_account,
     _install_bridge_settings,
+    _InterruptedCustomToolUpstreamWebSocket,
     _promotion_history,
 )
 from tests.integration.test_proxy_transient_retry import _extract_events, _sse_event, _success_sse_event
@@ -51,6 +52,72 @@ def _completed(response):
     events = _extract_events(response.text.splitlines())
     assert events and events[-1]["type"] == "response.completed"
     return events[-1]["response"]
+
+
+async def test_stale_after_handoff(async_client, app_instance, monkeypatch):
+    """Only one account remains eligible. A missing injected ID is not a quota refusal."""
+    _install_bridge_settings(monkeypatch, enabled=True)
+    limited = await _import_account(async_client, "limited", "limited@example.com")
+    await _import_account(async_client, "remaining", "remaining@example.com")
+    async with SessionLocal() as session:
+        await session.execute(
+            update(Account)
+            .where(Account.id == limited)
+            .values(status=AccountStatus.RATE_LIMITED, reset_at=int(time.time()) + 3600)
+        )
+        await session.commit()
+    key = await _key(async_client, "reattach")
+    prior = _InterruptedCustomToolUpstreamWebSocket(emit_added=True)
+    rejected = _DeniesAnchoredTurnUpstreamWebSocket("resp_rejected")
+    replay = _FakeBridgeUpstreamWebSocket("resp_fresh")
+    sockets = iter([prior, rejected, replay])
+
+    async def fresh(self, target, **kwargs):
+        return target
+
+    async def connect(headers, token, account_id, **kwargs):
+        assert account_id == "remaining"
+        return next(sockets)
+
+    monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
+    monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
+    headers = {**HEADERS, "thread-id": "reattach", "authorization": "Bearer " + key["key"]}
+    body = {"model": "gpt-5.4", "instructions": "Continue.", "stream": True}
+    prefix = [{"role": "user", "content": "Start."}]
+    initial = await async_client.post(NATIVE, headers=headers, json={**body, "input": prefix})
+    first = _completed(initial)
+    service = get_proxy_service_for_app(app_instance)
+    assert await service.drain_persistence_tasks(timeout_seconds=10)
+    async with service._http_bridge_lock:
+        original = next(iter(service._http_bridge_sessions.values()))
+    await service._close_http_bridge_session(original)
+    headers["x-codex-turn-state"] = initial.headers["x-codex-turn-state"]
+    history = [
+        *prefix,
+        {"type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "docs"}},
+        {
+            "type": "custom_tool_call",
+            "id": "ctc_shell",
+            "status": "completed",
+            "call_id": "call_custom_shell",
+            "name": "shell",
+            "input": "pwd",
+        },
+        {"type": "custom_tool_call_output", "call_id": "call_custom_shell", "output": "/workspace"},
+    ]
+    resumed = await async_client.post(NATIVE, headers=headers, json={**body, "input": history})
+    assert await service.drain_persistence_tasks(timeout_seconds=10)
+    assert len(rejected.sent_text) == 1, resumed.text[-480:]
+    assert json.loads(rejected.sent_text[0])["previous_response_id"] == first["id"]
+    assert len(replay.sent_text) == 1, resumed.text[-480:]
+    assert _completed(resumed)["id"] == "resp_fresh_1"
+    wire = json.loads(replay.sent_text[0])
+    assert "previous_response_id" not in wire
+    assert wire["input"] == [{k: v for k, v in item.items() if k != "id"} for item in history]
+    async with SessionLocal() as session:
+        reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()
+        assert sum(r.status == "finalized" for r in reservations) == 2
+        assert all(r.status in ("released", "finalized") for r in reservations)
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["injected", "client"])

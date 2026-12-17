@@ -3023,7 +3023,8 @@ When serving or consuming the Codex-native `/backend-api/codex/responses` WebSoc
 - **AND** the projected request has no account-scoped file references
 - **WHEN** the continuity owner explicitly rejects its `previous_response_id` as not found before producing a response
 - **THEN** codex-lb MUST remove the rejected anchor and replay the verified full request at most once on a fresh account-neutral bridge
-- **AND** the rejecting owner account MUST be excluded from that replay
+- **AND** the rejecting owner account MUST be excluded from that replay except on a local native Codex request originally sent without an anchor where the proxy injected the rejected ID
+- **AND** in that exception the account MUST remain eligible under normal selection, without overriding any quota, scope, health or prior exclusion
 - **AND** stale session and turn-state affinity headers MUST NOT be forwarded to the replacement bridge
 - **AND** the durable operation identity and settlement contract MUST remain attached to the replacement attempt
 - **AND** anchor removal MUST NOT occur unless a registered durable operation id and the current durable session owner fence are available
@@ -10753,8 +10754,15 @@ settlement, one-shot replay, and retry-circuit rules.
 - **GIVEN** an explicit stale-anchor rejection passes the existing account-neutral
   full-resend proof
 - **WHEN** the proxy performs account-neutral recovery
-- **THEN** its existing owner-exclusion and account-neutral selection behavior
-  remains unchanged
+- **THEN** normal account-neutral selection MUST apply the rejecting-owner exclusion with the local native injected-ID exception
+
+#### Scenario: Only the healthy account rejects a proxy-injected ID
+
+- **GIVEN** a native Codex client supplies verified complete history without a response ID after a quota handoff
+- **AND** the only available account rejects the proxy-injected response ID before output
+- **WHEN** the fenced account-neutral replay runs
+- **THEN** the proxy MUST send the complete verified history once without the rejected ID on the eligible account
+- **AND** it MUST NOT return a quota error solely because of that rejection
 
 #### Scenario: Other recovery paths remain unchanged
 
