@@ -1,16 +1,8 @@
-"""Track reasoning ciphertext that upstream rejected as ``invalid_encrypted_content``.
+"""Remember rejected reasoning digests for bounded HTTP bridge recovery.
 
-Codex carries reasoning state between turns as ``encrypted_content`` on
-``reasoning`` and ``compaction`` input items. Only the account that produced a
-ciphertext can decrypt it. When a conversation reaches an account that did not
-produce it, every later turn re-sends the same ciphertext and upstream rejects
-the whole request, so the conversation can never continue.
-
-The HTTP bridge records SHA-256 digests of the rejected request's ciphertexts
-and drops input items carrying them before sending. Visible conversation items
-are kept; only undecryptable reasoning or compaction state is lost. Ciphertext
-produced later has a different digest and is never touched. Digests are kept in
-process memory for a bounded time and count; ciphertext is never logged.
+A rejection identifies the request, not the failed item. Compaction can be the
+only remaining copy of earlier turns, so it is never eligible for omission.
+Only hashes of reasoning ciphertext are kept, in process memory.
 """
 
 from __future__ import annotations
@@ -25,7 +17,6 @@ from app.core.clock import REAL_CLOCK, Clock
 from app.core.types import JsonValue
 
 INVALID_ENCRYPTED_CONTENT_CODE = "invalid_encrypted_content"
-_ENCRYPTED_ITEM_TYPES = frozenset({"reasoning", "compaction", "compaction_summary"})
 _TTL_SECONDS = 24 * 60 * 60.0
 _MAX_ENTRIES = 50_000
 
@@ -91,15 +82,14 @@ def _input_items(body: dict[str, JsonValue] | None) -> list[JsonValue]:
 def _ciphertext(item: JsonValue) -> str | None:
     if not isinstance(item, dict):
         return None
-    item_type = item.get("type")
-    if not isinstance(item_type, str) or item_type not in _ENCRYPTED_ITEM_TYPES:
+    if item.get("type") != "reasoning":
         return None
     value = item.get("encrypted_content")
     return value if isinstance(value, str) and value else None
 
 
 def record_rejected(*texts: str | None, clock: Clock = REAL_CLOCK) -> int:
-    """Remember every reasoning/compaction ciphertext in the given request bodies."""
+    """Remember reasoning ciphertext in the given request bodies."""
     digests = {
         _digest(ciphertext)
         for text in texts
@@ -129,7 +119,7 @@ def _is_rejected_locked(digest: str, now: float) -> bool:
 
 
 def strip_rejected(text: str, *, clock: Clock = REAL_CLOCK) -> tuple[str, int]:
-    """Drop input items whose ciphertext upstream already rejected.
+    """Drop reasoning items carrying previously rejected ciphertext.
 
     Returns the body and the number of dropped items. The body is returned
     unchanged, byte for byte, when nothing matches.
