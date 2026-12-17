@@ -1,0 +1,68 @@
+"""The same scripted provider used by the standalone HTTP driver, at the real bridge boundary."""
+
+import json
+import time
+
+import pytest
+
+import app.modules.proxy.service as proxy
+from app.dependencies import get_proxy_service_for_app
+from scripts.continuity_lab import CASES, MARKER, Provider, decode, generate, play
+from tests.integration.test_http_promotion_accounting import _key
+from tests.integration.test_http_responses_bridge import (
+    _cleanup_http_bridge_sessions,  # noqa: F401
+    _FakeBridgeUpstreamWebSocket,
+    _FakeUpstreamMessage,
+    _import_account,
+    _install_bridge_settings,
+)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.mark.parametrize("case", [*CASES, *range(5)])
+async def test_conversation(async_client, app_instance, monkeypatch, case):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    for account in ["lab-a", "lab-b"]:
+        await _import_account(async_client, account, account + "@example.com")
+    key = await _key(async_client, "lab")
+    provider = Provider(int(time.time()) + 3600)
+
+    class Socket(_FakeBridgeUpstreamWebSocket):
+        account: str
+
+        async def send_text(self, text):
+            self.sent_text.append(text)
+            body = json.loads(text)
+            _, events = provider.attempt(self.account, body, body.get("client_metadata", {}).get(MARKER) == "true")
+            for event in events:
+                await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(event)))
+
+    async def fresh(self, target, **kwargs):
+        return target
+
+    async def connect(headers, token, account_id, **kwargs):
+        socket = Socket()
+        socket.account = account_id
+        return socket
+
+    monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
+    monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
+
+    async def send(body):
+        r = await async_client.post(
+            "/backend-api/codex/responses",
+            json=body,
+            headers={
+                "authorization": "Bearer " + key["key"],
+                "session-id": "lab",
+                "thread-id": "lab",
+                "user-agent": "codex_exec/0.178.0",
+                "originator": "codex_cli_rs",
+                "accept": "text/event-stream",
+            },
+        )
+        assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+        return decode(r.status_code, r.text)
+
+    await play(generate(case, 6) if isinstance(case, int) else CASES[case], provider, send)

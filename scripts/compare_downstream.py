@@ -16,7 +16,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BRIDGE = "tests/integration/test_http_responses_bridge.py::"
 RETRY = "tests/integration/test_proxy_transient_retry.py::"
+LAB = "tests/integration/test_continuity_lab.py"
 TESTS = (
+    LAB,
     BRIDGE + "test_local_compaction_after_bridge_bypass",
     BRIDGE + "test_native_bridge_quota_handoff_before_acceptance_only",
     RETRY + "test_stream_previsible_429_does_not_replay_unanchored_delta_owner_state",
@@ -75,7 +77,7 @@ def run_build_swap(fork: Path, upstream: Path) -> None:
             raise SystemExit(f"Build swap failed at {phase} ({root.name})")
 
 
-def run_suite(root: Path, *, verbose: bool) -> dict[str, str]:
+def run_suite(root: Path, *, verbose: bool, lab_only: bool) -> dict[str, str]:
     state = root / "state"
     env = isolated_env(root, state)
     report = state / "report.xml"
@@ -89,7 +91,7 @@ def run_suite(root: Path, *, verbose: bool) -> dict[str, str]:
             "--show-capture=no",
             "--timeout=90",
             f"--junitxml={report}",
-            *TESTS,
+            *((LAB,) if lab_only else TESTS),
         ],
         cwd=root,
         env=env,
@@ -122,7 +124,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", default="upstream/main", help="Already fetched Git ref or commit")
     parser.add_argument("--verbose", action="store_true", help="Include both pytest reports")
-    parser.add_argument("--swap-only", action="store_true", help="Only run the cross-build continuity test")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--lab-only", action="store_true", help="Compare only the generated conversation suite")
+    mode.add_argument("--swap-only", action="store_true", help="Only run the cross-build continuity test")
     args = parser.parse_args()
     sha = git("rev-parse", "--verify", "--end-of-options", args.upstream + "^{commit}").decode().strip()
     print(f"Working tree vs {sha}", flush=True)
@@ -131,16 +135,19 @@ def main() -> int:
         for root in (fork, upstream):
             root.mkdir()
             shutil.copy2(ROOT / "pyproject.toml", root)
+            (root / "scripts").mkdir()
+            shutil.copy2(ROOT / "scripts" / "continuity_lab.py", root / "scripts")
             shutil.copytree(ROOT / "tests", root / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for name in ("app", "config"):
             shutil.copytree(ROOT / name, fork / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "static"))
         with tarfile.open(fileobj=io.BytesIO(git("archive", sha, "app", "config"))) as archive:
             archive.extractall(upstream, filter="data")
-        run_build_swap(fork, upstream)
+        if not args.lab_only:
+            run_build_swap(fork, upstream)
         if args.swap_only:
             return 0
-        local = run_suite(fork, verbose=args.verbose)
-        reference = run_suite(upstream, verbose=args.verbose)
+        local = run_suite(fork, verbose=args.verbose, lab_only=args.lab_only)
+        reference = run_suite(upstream, verbose=args.verbose, lab_only=args.lab_only)
     if local.keys() != reference.keys():
         raise SystemExit(f"Different cases collected: {local.keys() ^ reference.keys()}")
     print("Fork   Upstream  Case")
