@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from sqlalchemy import select
@@ -28,6 +29,7 @@ from tests.integration.test_http_responses_bridge import (
     _ClosingInterruptedCustomToolUpstreamWebSocket,
     _DeniesAnchoredTurnUpstreamWebSocket,
     _FakeBridgeUpstreamWebSocket,
+    _FakeUpstreamMessage,
     _import_account,
     _install_bridge_settings,
     _promotion_history,
@@ -252,7 +254,7 @@ async def test_compacted_history_replay_guards(async_client, monkeypatch, case):
     async def raw(payload, headers, access_token, account_id, **kwargs):
         attempts.append(account_id)
         if case in ("top-id", "nested-id"):
-            frame = {"type": "response.failed", "response": openai_error("usage_limit_reached", "Spent")}
+            frame = {"type": "response.failed", "response": {**openai_error("usage_limit_reached", "Spent")}}
             if case == "top-id":
                 frame["response_id"] = "resp_accepted"
             else:
@@ -371,6 +373,7 @@ async def test_quota_walk_respects_key_scope_and_settles_once(
     history = _promotion_history()
     history.insert(1, {"type": "compaction", "encrypted_content": "summary"})
     seen = []
+    earliest = int(time.time()) + 3600
 
     async def raw(payload, headers, access_token, account_id, **kwargs):
         assert kwargs["upstream_stream_transport_override"] == "http"
@@ -378,7 +381,7 @@ async def test_quota_walk_respects_key_scope_and_settles_once(
         if success and len(seen) == 4:
             yield _success_sse_event("resp_scope")
             return
-        error = openai_error("usage_limit_reached", "Window exhausted")
+        error = openai_error("usage_limit_reached", "Window exhausted", resets_at=earliest + len(seen) - 1)
         if delivery == "status":
             raise ProxyResponseError(429, error, failure_phase="status")
         yield _sse_event({"type": "response.failed", "response": error})
@@ -394,7 +397,10 @@ async def test_quota_walk_respects_key_scope_and_settles_once(
     if success:
         assert _completed(response)["id"] == "resp_scope"
     else:
-        assert "usage_limit_reached" in response.text
+        assert response.status_code == 429, response.text
+        error = response.json()["error"]
+        assert error["code"] == error["type"] == "usage_limit_reached"
+        assert error["resets_at"] == earliest
         assert "response.completed" not in response.text
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=5)
     async with SessionLocal() as session:
@@ -410,6 +416,7 @@ async def test_quota_walk_respects_key_scope_and_settles_once(
     "case",
     [
         "portable",
+        "root",
         "search",
         "transport",
         "changed",
@@ -482,6 +489,8 @@ async def test_internal_branch_after_owner_loss(async_client, app_instance, monk
         yield _success_sse_event("resp_raw")
 
     monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    if case in ("root", "changed"):
+        body["client_metadata"] = {"root_turn_id": "root", "turn_id": "turn", "thread_id": "branch"}
     followup = {"role": "user", "content": "Continue."}
     if case == "transport":
         monkeypatch.setattr(proxy, "connect_responses_websocket", fail_connect)
@@ -520,10 +529,12 @@ async def test_internal_branch_after_owner_loss(async_client, app_instance, monk
         if case == "transport":
             proxy_support.clear_upstream_websocket_transport_failure()
     assert not raw_calls
-    if case in ("portable", "search"):
+    if case in ("portable", "search", "root"):
         assert _completed(response)["id"] == "resp_fresh_1"
         wire = json.loads(fresh.sent_text[0])
         assert wire["input"] == history and "previous_response_id" not in wire
+        if case == "root":
+            assert wire["client_metadata"]["root_turn_id"] == "root"
     else:
         assert not fresh.sent_text and len(prior.sent_text) == 1
         assert response.status_code in (400, 404, 502, 503), response.text
@@ -560,9 +571,9 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
         return AccountSelection(account=spare, error_message=None, error_code=None)
 
     monkeypatch.setattr(proxy.ProxyService, "_select_account_with_budget", select_account)
+    changes = ("Model changed", "Collaboration mode", "Orchestration", "Runtime")
     updates = [
-        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
-        for text in ("Model changed", "Collaboration mode", "Orchestration", "Runtime")
+        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]} for text in changes
     ]
     result = {
         **initial["output"][0],
@@ -579,5 +590,239 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     assert _completed(response)["id"] == "resp_new_1"
     wire = json.loads(fresh.sent_text[0])
     # The Responses parser lifts plain developer messages into instructions.
-    assert wire["instructions"].splitlines() == ["Continue.", *(item["content"][0]["text"] for item in updates)]
+    assert wire["instructions"].splitlines() == ["Continue.", *changes]
     assert wire["input"] == [*prefix, result, history[-1]] and "previous_response_id" not in wire
+
+
+@pytest.mark.parametrize("route", [NATIVE, "/v1/responses"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "single",
+        "earlier_owner",
+        "earlier_spare",
+        "type_only",
+        "message_only",
+        "healthy",
+        "no_reset",
+        "local",
+        "malformed",
+        "unknown",
+        "accepted",
+    ],
+)
+async def test_codex_quota_followup(async_client, app_instance, monkeypatch, route, case):
+    _install_bridge_settings(monkeypatch, enabled=True)
+    count = 1 if case == "single" else 2
+    for i in range(count):
+        await _import_account(async_client, f"quota{i}", f"quota{i}@example.com")
+    key = await _key(async_client, "bridge")
+    seen = []
+    early = int(time.time()) + 3600
+    resets = [early, early + 3600] if case != "earlier_spare" else [early + 3600, early]
+
+    class Socket(_FakeBridgeUpstreamWebSocket):
+        account: str
+
+        async def send_text(self, text):
+            if not seen:
+                seen.append((self.account, json.loads(text)))
+                return await super().send_text(text)
+            seen.append((self.account, json.loads(text)))
+            if len(seen) == 3 and case == "healthy":
+                return await super().send_text(text)
+            self.sent_text.append(text)
+            detail = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
+            if case != "no_reset":
+                detail["resets_at"] = resets[len(seen) - 2]
+            if len(seen) == 3 and case in ("type_only", "message_only"):
+                detail.pop("code")
+                if case == "message_only":
+                    detail.pop("type")
+                    detail["message"] = "The usage limit has been reached"
+            if case == "local" and len(seen) == 3:
+                detail = {"type": "invalid_request_error", "code": "invalid_request_error", "message": "Invalid input"}
+            frame = {
+                "type": "error",
+                "status": 400 if detail.get("code") == "invalid_request_error" else 429,
+                "error": detail,
+            }
+            if case == "accepted":
+                created = {"type": "response.created", "response": {"id": "resp_accepted", "status": "in_progress"}}
+                await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(created)))
+                frame = {
+                    "type": "response.failed",
+                    "response": {"id": "resp_accepted", "status": "failed", "error": detail},
+                }
+            await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
+
+    async def fresh(self, target, **kwargs):
+        return target
+
+    async def connect(headers, token, account_id, **kwargs):
+        socket = Socket("resp_" + account_id)
+        socket.account = account_id
+        return socket
+
+    monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
+    monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
+
+    async def send(items, metadata):
+        return await async_client.post(
+            route,
+            headers={
+                "session-id": "s",
+                "thread-id": "t",
+                "user-agent": "T3 Code/0.177.3",
+                "originator": "T3 Code",
+                "accept": "text/event-stream",
+                "authorization": "Bearer " + key["key"],
+            },
+            json={
+                "model": "gpt-6.1-sol",
+                "instructions": "Continue.",
+                "stream": True,
+                "input": items,
+                "client_metadata": metadata,
+            },
+        )
+
+    metadata = {
+        "session_id": "s",
+        "thread_id": "t",
+        "turn_id": "one",
+        "root_turn_id": "root",
+        "x-codex-turn-metadata": "{}",
+    }
+    history = [{"role": "user", "content": "Start."}]
+    first = _completed(await send(history, metadata))
+    assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+    metadata["turn_id"] = "two"
+    if case == "malformed":
+        metadata["root_turn_id"] = " "
+    if case == "unknown":
+        metadata["unknown"] = "x"
+    history.extend([*first["output"], {"role": "user", "content": "Next."}])
+    result = await send(history, metadata)
+    assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+    assert seen[0][0] == seen[1][0]
+    if case in ("malformed", "unknown", "accepted"):
+        assert len(seen) == 2
+        if case == "accepted":
+            assert result.status_code == 200
+            terminal = _extract_events(result.text.splitlines())[-1]
+            assert terminal["type"] == "response.failed"
+            assert terminal["response"]["id"] == "resp_accepted"
+            detail = terminal["response"]["error"]
+            assert detail["resets_at"] == early
+            if route == NATIVE:
+                assert detail["code"] == "insufficient_quota"
+                assert detail["type"] == "usage_limit_reached"
+            else:
+                assert detail["code"] == "usage_limit_reached"
+        return
+    assert len(seen) == count + 1, result.text
+    if count == 2:
+        assert seen[2][0] != seen[1][0]
+        assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
+        assert "previous_response_id" not in seen[2][1]
+    if case == "healthy":
+        _completed(result)
+    elif case == "local":
+        # Native streams can commit a keepalive before the spare rejects the payload.
+        if result.status_code == 200:
+            assert route == NATIVE
+            error = _extract_events(result.text.splitlines())[-1]["error"]
+        else:
+            assert result.status_code == 400
+            error = result.json()["error"]
+        assert error["code"] == "invalid_request_error"
+        assert "resets_at" not in error
+    else:
+        assert result.status_code == 429, result.text
+        error = result.json()["error"]
+        assert error["code"] == error["type"] == "usage_limit_reached"
+        assert error.get("resets_at") == (None if case == "no_reset" else early)
+    async with SessionLocal() as session:
+        reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()
+        # The refused attempt releases its reservation before recovery
+        # acquires another. Only successful turns can consume quota.
+        assert sum(r.status == "finalized" for r in reservations) == 1 + int(case == "healthy"), [
+            r.status for r in reservations
+        ]
+        assert all(r.status in ("released", "finalized") for r in reservations)
+
+
+@pytest.mark.parametrize("route", [NATIVE, "/v1/responses"])
+@pytest.mark.parametrize("case", ["single", "earlier_owner", "earlier_spare", "healthy", "invalid", "accepted"])
+def test_direct_socket_quota(app_instance, monkeypatch, route, case):
+    from unittest.mock import AsyncMock
+
+    from fastapi.testclient import TestClient
+
+    import app.modules.proxy.api as api
+    from tests.integration.test_proxy_websocket_responses import (
+        _completed_first_turn_upstream_batch,
+        _receive_until_terminal,
+        _seed_subagent_ws_accounts,
+        _SequencedUpstreamWebSocket,
+        _ws_event,
+    )
+
+    seen = []
+    early = int(time.time()) + 3600
+    resets = [early, early + 3600] if case != "earlier_spare" else [early + 3600, early]
+
+    async def connect(self, account, headers, **kwargs):
+        seen.append(account.id)
+        if len(seen) == 2 and case == "healthy":
+            batch = _completed_first_turn_upstream_batch("resp_ok")
+        else:
+            error = {"code": "usage_limit_reached", "message": "Quota exhausted", "resets_at": resets[len(seen) - 1]}
+            if len(seen) == 2 and case == "invalid":
+                error = {"code": "invalid_request_error", "message": "Invalid input"}
+            batch = [
+                _ws_event(
+                    {
+                        "type": "error",
+                        "status": 400 if error["code"] == "invalid_request_error" else 429,
+                        "error": error,
+                    }
+                )
+            ]
+            if case == "accepted":
+                batch.insert(
+                    0,
+                    _ws_event({"type": "response.created", "response": {"id": "resp_taken", "status": "in_progress"}}),
+                )
+        return account, _SequencedUpstreamWebSocket([], deferred_message_batches=[batch])
+
+    monkeypatch.setattr(api, "_websocket_firewall_denial_response", AsyncMock(return_value=None))
+    monkeypatch.setattr(api, "validate_proxy_api_key_authorization", AsyncMock(return_value=None))
+    monkeypatch.setattr(proxy.ProxyService, "_try_open_websocket_connect_attempt", connect)
+    monkeypatch.setattr(proxy.ProxyService, "_handle_stream_error", AsyncMock())
+    with TestClient(app_instance) as client:
+        assert client.portal is not None
+        accounts = ["ws_first"] if case == "single" else ["ws_first", "ws_next"]
+        client.portal.call(_seed_subagent_ws_accounts, *accounts)
+        with client.websocket_connect(route) as sock:
+            sock.send_json(
+                {
+                    "type": "response.create",
+                    "model": "gpt-5.4",
+                    "input": [{"role": "user", "content": "hello"}],
+                    "stream": True,
+                    "client_metadata": {"turn_id": "test", "root_turn_id": "root"},
+                }
+            )
+            events, _ = _receive_until_terminal(sock)
+    assert len(set(seen)) == len(seen) == (1 if case in {"single", "accepted"} else 2), (events, seen)
+    if case == "healthy":
+        assert events[-1]["type"] == "response.completed"
+        return
+    error = events[-1].get("response", events[-1])["error"]
+    if case == "invalid":
+        assert error["code"] == "invalid_request_error"
+        return
+    assert error["code"] == "usage_limit_reached", events
+    assert error["resets_at"] == early, events

@@ -467,11 +467,13 @@ from app.modules.proxy._service.websocket.helpers import (
     _websocket_full_resend_conflicts_with_visible_pending,
     _websocket_input_items_are_self_contained_fresh_replay,
     _websocket_owner_switch_has_other_pending_requests,
+    _websocket_pool_failure,
     _websocket_precreated_auth_error_code,
     _websocket_precreated_replay_fallback_error,
     _websocket_precreated_retry_error_code,
     _websocket_receive_timeout_for_pending_requests,
     _websocket_response_id,
+    _websocket_usage_refusal,
     _wrapped_websocket_error_event,
 )
 from app.modules.proxy._service.websocket.protocol import _WebSocketServiceProtocol
@@ -4330,6 +4332,8 @@ class _WebSocketMixin:
             account = selection.account
             if account is not None:
                 break
+            if request_state.usage_refusal is not None and not require_preferred_account:
+                selection = request_state.usage_refusal.after_selection(selection)
             if selection.error_code == USAGE_LIMIT_REACHED:
                 break
 
@@ -6266,6 +6270,12 @@ class _WebSocketMixin:
             )
         if event_type in {"response.failed", "response.incomplete", "error"} and isinstance(payload, dict):
             public_payload = _sanitize_public_websocket_event_payload(payload, event_type=event_type)
+            if request_state.usage_refusal is not None and request_state.before_acceptance(
+                has_other_pending_requests=has_other_pending_requests
+            ):
+                public_payload = _websocket_pool_failure(
+                    public_payload, prior=request_state.usage_refusal, now=clock_for(proxy).time()
+                )
             if public_payload is not payload:
                 # Keep raw payload/event state for settlement; only the
                 # serialized client text is sanitized.
@@ -6448,6 +6458,10 @@ class _WebSocketMixin:
                     # whose health write waits for settlement). A replay still
                     # pinned to its owner, or whose Codex session may resolve to
                     # a hard sticky owner, reconnects there instead.
+                    if not accepted_lifecycle_replay:
+                        request_state.usage_refusal = _websocket_usage_refusal(
+                            event_type, payload, now=clock_for(proxy).time()
+                        )
                     request_state.excluded_account_ids.add(account.id)
                     request_state.affinity_policy = replace(request_state.affinity_policy, reallocate_sticky=True)
                 upstream_control.suppress_downstream_event = True

@@ -449,9 +449,11 @@ async def test_stream_usage_limit_frame_on_the_last_account_still_benches_it(asy
     monkeypatch.setattr(proxy_module, "core_stream_responses", fake_stream)
 
     payload = {"model": "gpt-5.1", "instructions": "hi", "input": [], "stream": True}
-    async with async_client.stream("POST", "/backend-api/codex/responses", json=payload) as resp:
-        assert resp.status_code == 200
-        [line async for line in resp.aiter_lines() if line]
+    response = await async_client.post("/backend-api/codex/responses", json=payload)
+    assert response.status_code == 429, response.text
+    error = response.json()["error"]
+    assert error["code"] == error["type"] == "usage_limit_reached"
+    assert "resets_at" not in error
 
     async with SessionLocal() as session:
         for account_id in account_ids:
@@ -1164,7 +1166,9 @@ async def test_stream_previsible_quota_failure_is_fail_closed_for_nonportable_re
         },
     )
 
-    assert response.status_code == (429 if failure_delivery == "http_status" else 200)
+    assert response.status_code == 429
+    error = response.json()["error"]
+    assert error["code"] == error["type"] == "usage_limit_reached"
     assert "response.completed" not in response.text
     assert seen_account_ids == ["acc_stream_previsible_quota_a"]
 
@@ -1534,7 +1538,13 @@ async def test_native_codex_stream_message_only_usage_limit_429_still_carries_re
         assert resp.status_code == 429
         assert resp.headers["Retry-After"] == "5"
 
-    assert body == {"error": {"message": "The usage limit has been reached"}}
+    assert body == {
+        "error": {
+            "message": "The usage limit has been reached",
+            "code": "usage_limit_reached",
+            "type": "usage_limit_reached",
+        }
+    }
     # Out of quota: waiting on the same account cannot succeed, so no backoff.
     assert seen_account_ids == ["acc_stream_usage_msg"]
     assert slept == []
@@ -1572,7 +1582,13 @@ async def test_native_codex_stream_unbound_single_account_message_only_usage_lim
         assert resp.status_code == 429
         assert resp.headers["Retry-After"] == "5"
 
-    assert body == {"error": {"message": "The usage limit has been reached"}}
+    assert body == {
+        "error": {
+            "message": "The usage limit has been reached",
+            "code": "usage_limit_reached",
+            "type": "usage_limit_reached",
+        }
+    }
     assert seen_account_ids == ["acc_stream_usage_msg_unbound"]
     assert slept == []
     assert "failure_class=rate_limit action=failover_next" in caplog.text
@@ -1614,7 +1630,13 @@ async def test_native_codex_stream_post_refresh_unbound_single_account_usage_lim
         assert resp.status_code == 429
         assert resp.headers["Retry-After"] == "5"
 
-    assert body == {"error": {"message": "The usage limit has been reached"}}
+    assert body == {
+        "error": {
+            "message": "The usage limit has been reached",
+            "code": "usage_limit_reached",
+            "type": "usage_limit_reached",
+        }
+    }
     assert len(seen_account_ids) == 2
     assert "phase=post_refresh failure_class=rate_limit action=failover_next" in caplog.text
 

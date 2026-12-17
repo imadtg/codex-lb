@@ -200,7 +200,6 @@ from app.modules.proxy._service.observability import (
 from app.modules.proxy._service.observability import (
     record_http_bridge_routing,
 )
-from app.modules.proxy._service.response_create import _input_prefix_fingerprints
 from app.modules.proxy._service.support import (
     _ACCOUNT_SELECTION_RECOVERY_HEARTBEAT_SECONDS,
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
@@ -293,6 +292,8 @@ from app.modules.proxy.helpers import (
 )
 from app.modules.proxy.replay_safety import (
     AccountNeutralReplayProjection,
+    codex_replay_controls,
+    input_prefix_fingerprints,
     project_codex_replay_input,
     project_codex_unanchored_input,
     project_responses_input_for_account_neutral_fresh_replay,
@@ -3257,7 +3258,7 @@ class _HTTPBridgeStreamingMixin:
                 for item in payload.input[1:]
             )
         ):
-            prefixes = _input_prefix_fingerprints(cast(list[JsonValue], payload.input))
+            prefixes = input_prefix_fingerprints(cast(list[JsonValue], payload.input))
             try:
                 history = await self._durable_bridge.lookup_completed_history(
                     api_key_id=bridge_session_key.api_key_id, prefixes=prefixes
@@ -4511,6 +4512,21 @@ class _HTTPBridgeStreamingMixin:
             and (request_state.hard_continuity_anchor or request_state.previous_response_id is not None)
         ):
             native_resend = codex_handoff_payload()
+            if (
+                not codex_session_affinity
+                and not forwarded_request
+                and not file_required_preferred_account
+                and rewritten_file_account_id is None
+                and payload.previous_response_id is None
+                and request_state.proxy_injected_previous_response_id
+                and durable_full_resend_retains_required_context()
+            ):
+                # Public Responses may move only an independently complete,
+                # provider-neutral transcript. Native opaque replay stays native.
+                fresh = _http_bridge_payload_without_previous_response_id(payload)
+                controls = codex_replay_controls(fresh.to_replay_safety_payload())
+                if controls is not None and responses_payload_is_account_neutral_fresh_replay(controls):
+                    native_resend = fresh
         request_state.bridge_quota_handoff_eligible = native_resend is not None
         initial_handoff_session = session
         initial_handoff_scope_id = ensure_request_scope_id() if original_request_unanchored else None
@@ -5043,14 +5059,13 @@ class _HTTPBridgeStreamingMixin:
             verified_stale_anchor_operation_fenced = _http_bridge_verified_stale_anchor_replay_is_operation_fenced(
                 session, request_state
             )
+            # Rebinding replaces request_state, so retain the refused attempt separately.
+            refused = request_state.usage_refusal
             quota_rejected_full_resend = (
-                request_state.bridge_quota_rejected
+                refused is not None
                 and verified_stale_anchor_operation_fenced
-                and not other_requests_pending
-                and not request_state.downstream_visible
-                and request_state.response_event_count == 0
+                and request_state.before_acceptance(has_other_pending_requests=other_requests_pending)
                 and request_state.replay_count == 0
-                and request_state.response_id is None
                 and native_resend is not None
             )
             is_context_overflow = _http_bridge_is_context_overflow_error(exc)
@@ -5497,6 +5512,10 @@ class _HTTPBridgeStreamingMixin:
                             defer_account_health_writes=request_state.api_key_reservation is not None,
                         )
                     except ProxyResponseError as capacity_exc:
+                        if quota_rejected_full_resend and refused is not None:
+                            failure = refused.after_bridge_failure(capacity_exc, now=clock.time())
+                            if failure is not capacity_exc:
+                                raise failure from capacity_exc
                         wait_plan = _http_bridge_capacity_wait_plan(
                             capacity_exc, request_deadline=request_deadline, now=clock.monotonic()
                         )
@@ -5705,6 +5724,12 @@ class _HTTPBridgeStreamingMixin:
                 try:
                     async for event_block in retry_events:
                         yield event_block
+                except ProxyResponseError as retry_exc:
+                    if quota_rejected_full_resend and refused is not None:
+                        failure = refused.after_bridge_failure(retry_exc, now=clock.time())
+                        if failure is not retry_exc:
+                            raise failure from retry_exc
+                    raise
                 finally:
                     try:
                         await retry_events.aclose()

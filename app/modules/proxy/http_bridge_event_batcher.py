@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from time import monotonic
 from typing import Any
 
+from app.core.clock import REAL_CLOCK, Clock
 from app.core.config.settings import get_settings
 from app.db.models import HTTP_BRIDGE_SPOOL_FORMAT_CHUNKS_V2, HTTP_BRIDGE_SPOOL_FORMAT_ROWS_V1
 from app.modules.proxy.durable_bridge_repository import DurableBridgeOperationEventInput
@@ -51,11 +51,14 @@ class HttpBridgeOperationEventBatcher:
     """
 
     @classmethod
-    def from_settings(cls, durable_bridge: Any, settings: Any | None = None) -> "HttpBridgeOperationEventBatcher":
+    def from_settings(
+        cls, durable_bridge: Any, settings: Any | None = None, *, clock: Clock = REAL_CLOCK
+    ) -> "HttpBridgeOperationEventBatcher":
         """Build the event spooler from the operator-facing settings surface."""
         settings = settings or get_settings()
         return cls(
             durable_bridge,
+            clock=clock,
             max_bytes=int(
                 getattr(settings, "http_responses_session_bridge_operation_event_spool_max_bytes", 2 * 1024 * 1024)
             ),
@@ -85,6 +88,7 @@ class HttpBridgeOperationEventBatcher:
         durable_bridge: Any,
         *,
         max_bytes: int,
+        clock: Clock = REAL_CLOCK,
         batch_size: int = 32,
         flush_interval_seconds: float = 0.1,
         max_pending_events: int = 2048,
@@ -97,6 +101,7 @@ class HttpBridgeOperationEventBatcher:
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
         self._durable_bridge = durable_bridge
+        self._clock = clock
         self._max_bytes = max_bytes
         self._batch_size = batch_size
         self._flush_interval_seconds = flush_interval_seconds
@@ -163,7 +168,9 @@ class HttpBridgeOperationEventBatcher:
                 else:
                     queue = self._pending.get(operation_id)
                     if queue is None:
-                        queue = self._pending[operation_id] = _PendingQueue(monotonic() + self._flush_interval_seconds)
+                        queue = self._pending[operation_id] = _PendingQueue(
+                            self._clock.monotonic() + self._flush_interval_seconds
+                        )
                     queue.events.append(pending)
                     self._pending_count += 1
                     self._pending_bytes += event_bytes
@@ -197,7 +204,7 @@ class HttpBridgeOperationEventBatcher:
 
     async def _ready_queues(self) -> tuple[list[tuple[str, _PendingQueue]], float | None]:
         async with self._lock:
-            now = monotonic()
+            now = self._clock.monotonic()
             ready: list[tuple[str, _PendingQueue]] = []
             delay: float | None = None
             for operation_id, queue in self._pending.items():

@@ -252,10 +252,10 @@ def test_lookup_field_rename_fails_here() -> None:
 
 
 def test_raw_prefix_digests_match_complete_input_fingerprints() -> None:
-    from app.modules.proxy._service.response_create import _input_prefix_fingerprints
+    from app.modules.proxy.replay_safety import input_prefix_fingerprints
 
     items: list[JsonValue] = [{"z": "é", "a": [True, None]}, *_STORED_ITEMS, _FRESH_ITEM]
-    assert _input_prefix_fingerprints(items) == [
+    assert input_prefix_fingerprints(items) == [
         (count, _fingerprint_input_items(items[:count])) for count in range(1, len(items))
     ]
 

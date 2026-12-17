@@ -208,6 +208,20 @@ class AccountNeutralReplayProjection:
     hoisted_instruction_in_suffix: bool = False
 
 
+def input_prefix_fingerprints(items: Sequence[JsonValue]) -> list[tuple[int, str]]:
+    """Hash each proper prefix like _fingerprint_input_items, in one pass."""
+    digest = hashlib.sha256(b"[")
+    prefixes = []
+    for count, item in enumerate(items[:-1], 1):
+        if count > 1:
+            digest.update(b",")
+        digest.update(json.dumps(item, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode())
+        prefix = digest.copy()
+        prefix.update(b"]")
+        prefixes.append((count, prefix.hexdigest()))
+    return prefixes
+
+
 def project_responses_input_for_account_neutral_fresh_replay(
     input_items: list[JsonValue],
     *,
@@ -1532,6 +1546,18 @@ def _completed_codex_search(item: dict[str, JsonValue]) -> bool:
     )
 
 
+def codex_replay_controls(payload: Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """Validate native request IDs without removing them from the wire payload."""
+    checked = dict(payload)
+    metadata = checked.get("client_metadata")
+    if isinstance(metadata, dict):
+        ids = {"session_id", "thread_id", "turn_id", "root_turn_id"}
+        if any(not _is_nonblank_string(metadata[key]) for key in metadata.keys() & ids):
+            return None
+        checked["client_metadata"] = {key: value for key, value in metadata.items() if key not in ids}
+    return checked
+
+
 def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
     """Validate a complete native body separately from the provider-neutral contract.
 
@@ -1542,18 +1568,15 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
     raw = payload.get("input")
     if not isinstance(raw, list) or not raw:
         return None
-    checked = dict(payload)
+    checked = codex_replay_controls(payload)
+    if checked is None:
+        return None
     if "tools" in checked and not _codex_tools_are_local(checked.pop("tools")):
         return None
     if isinstance(reasoning := checked.get("reasoning"), dict) and "context" in reasoning:
         if reasoning["context"] not in ("auto", "current_turn", "all_turns"):
             return None
         checked["reasoning"] = {key: value for key, value in reasoning.items() if key != "context"}
-    if isinstance(metadata := checked.get("client_metadata"), dict):
-        extra = {"session_id", "thread_id", "turn_id"}
-        if any(not _is_nonblank_string(metadata[key]) for key in metadata.keys() & extra):
-            return None
-        checked["client_metadata"] = {key: value for key, value in metadata.items() if key not in extra}
     if checked.get("stream_options") == {"reasoning_summary_delivery": "sequential_cutoff"}:
         checked.pop("stream_options")
 
@@ -1651,7 +1674,8 @@ def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonVal
     # Plain histories with provider bookkeeping must still go through the
     # existing account-neutral projection, which removes private reasoning.
     if not any(isinstance(item, dict) and item.get("type") == "compaction" for item in wire):
-        if not responses_payload_is_account_neutral_fresh_replay(payload):
+        controls = codex_replay_controls(payload)
+        if controls is None or not responses_payload_is_account_neutral_fresh_replay(controls):
             return None
     return wire
 

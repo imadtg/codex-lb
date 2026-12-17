@@ -142,6 +142,7 @@ from app.modules.proxy.selection_errors import (
     UnattemptedSelectorEvent,
     selection_failure_response,
 )
+from app.modules.proxy.usage_refusal import UsageRefusal
 
 _QUOTA_ATTEMPT_CEILING = 64
 _REQUEST_TRANSPORT_HTTP = "http"
@@ -589,6 +590,7 @@ class _StreamingRetryMixin:
         routing_strategy = _facade()._routing_strategy(settings)
         max_attempts = _facade()._STREAM_MAX_ACCOUNT_ATTEMPTS
         quota_exclusions: set[str] = set()
+        usage_refusal: UsageRefusal | None = None
         settled = False
         any_attempt_logged = False
         # Selecting any account retires proof before freshness work can contact upstream.
@@ -1332,14 +1334,14 @@ class _StreamingRetryMixin:
             return True
 
         def _allow_portable_quota_retry(
-            account: Account, code: str, message: str | None, *, rejection: ProxyResponseError | None = None
+            account: Account, code: str, error: UpstreamError, *, rejection: ProxyResponseError | None = None
         ) -> None:
             """Grant one more selection only for a distinct, definitive rejection."""
-            nonlocal max_attempts, affinity, payload, payload_replay_required_account_id
+            nonlocal max_attempts, affinity, payload, payload_replay_required_account_id, usage_refusal
             if (
                 request_transport != _REQUEST_TRANSPORT_HTTP
                 or not resilience.deterministic_failover_enabled
-                or not _is_quota_exhaustion(code, message)
+                or not _is_quota_exhaustion(code, error.get("message"))
                 or (rejection is not None and (rejection.status_code != 429 or rejection.failure_phase != "status"))
                 or settlement.downstream_visible
                 or settlement.response_id is not None
@@ -1359,6 +1361,8 @@ class _StreamingRetryMixin:
             history = project_http_quota_history(payload.to_replay_safety_payload())
             if history is None:
                 return
+            refusal = UsageRefusal.from_upstream(code, error, now=clock.time())
+            usage_refusal = refusal.earliest(usage_refusal) if refusal is not None else None
             quota_exclusions.add(account.id)
             excluded_account_ids.add(account.id)
             max_attempts = max(max_attempts, attempt + 2)
@@ -2091,6 +2095,8 @@ class _StreamingRetryMixin:
                             transient_failed_account_id,
                         )
                         continue
+                    if not account and usage_refusal is not None and excluded_account_ids == quota_exclusions:
+                        selection = usage_refusal.after_selection(selection)
                     if (
                         not account
                         and selection.error_code != USAGE_LIMIT_REACHED
@@ -3164,7 +3170,7 @@ class _StreamingRetryMixin:
                                     http_status=tex.status_code,
                                     phase="first_event",
                                 )
-                                _allow_portable_quota_retry(account, code, error_message, rejection=tex)
+                                _allow_portable_quota_retry(account, code, classified["error"], rejection=tex)
                                 permanent_account_rejection_replay = False
                                 if (
                                     resilience.deterministic_failover_enabled
@@ -3529,7 +3535,7 @@ class _StreamingRetryMixin:
                         phase="first_event",
                     )["failure_class"]
                     if exc.exclude_account and not exc.is_local:
-                        _allow_portable_quota_retry(account, exc.code, exc.error.get("message"))
+                        _allow_portable_quota_retry(account, exc.code, exc.error)
                     replay_moved = _move_verified_fresh_replay_from_owner(
                         account_id=account.id,
                         outcome="owner_previsible_retryable_failure",
@@ -4064,7 +4070,7 @@ class _StreamingRetryMixin:
                                 phase="first_event",
                             )
                             _allow_portable_quota_retry(
-                                account, current_error_code, current_error_payload.get("message"), rejection=retry_exc
+                                account, current_error_code, current_error_payload, rejection=retry_exc
                             )
                             candidates_remaining = max_attempts - attempt - 1
                             burst = is_upstream_burst_rejection(

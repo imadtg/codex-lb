@@ -361,11 +361,13 @@ from app.modules.proxy.http_bridge_forwarding import (
     OwnerForwardRelayFailure as OwnerForwardRelayFailure,
 )
 from app.modules.proxy.replay_safety import (
+    codex_replay_controls,
     project_responses_input_for_account_neutral_fresh_replay,
     responses_input_suffix_retains_prior_output,
     responses_payload_is_account_neutral_fresh_replay,
 )
 from app.modules.proxy.selection_errors import USAGE_LIMIT_REACHED
+from app.modules.proxy.usage_refusal import UsageRefusal
 
 
 def _facade() -> Any:
@@ -522,7 +524,10 @@ def _websocket_request_text_is_account_neutral_fresh_replay(request_text: str | 
 
 
 def _websocket_payload_is_account_neutral_fresh_replay(payload: dict[str, JsonValue]) -> bool:
-    payload = dict(payload)
+    controls = codex_replay_controls(payload)
+    if controls is None:
+        return False
+    payload = controls
     event_type = payload.get("type")
     if event_type is not None and event_type != "response.create":
         return False
@@ -1093,6 +1098,38 @@ def _websocket_event_upstream_error(event_type: str | None, payload: dict[str, J
     return upstream_error
 
 
+def _websocket_usage_refusal(
+    event_type: str | None, payload: dict[str, JsonValue] | None, *, now: float
+) -> UsageRefusal | None:
+    if event_type not in {"error", "response.failed"}:
+        return None
+    return UsageRefusal.from_upstream(
+        _normalize_error_code(
+            _websocket_event_error_code(event_type, payload),
+            _websocket_event_error_type(event_type, payload),
+        ),
+        _websocket_event_upstream_error(event_type, payload),
+        now=now,
+    )
+
+
+def _websocket_pool_failure(payload: dict[str, JsonValue], *, prior: UsageRefusal, now: float) -> dict[str, JsonValue]:
+    """Render the pool reset only on the client copy. Keep account health per attempt."""
+    event_type = payload.get("type")
+    if not isinstance(event_type, str):
+        return payload
+    current = _websocket_usage_refusal(event_type, payload, now=now)
+    if current is None:
+        return payload
+    detail = cast(dict[str, JsonValue], prior.earliest(current).envelope()["error"])
+    response = payload.get("response")
+    if event_type == "response.failed" and isinstance(response, dict):
+        return {**payload, "response": {**response, "error": detail}}
+    if "error" in payload:
+        return {**payload, "error": detail}
+    return {"type": "error", "status": 429, "error": detail}
+
+
 def _websocket_precreated_retry_error_code(
     request_state: _WebSocketRequestState | None,
     *,
@@ -1122,17 +1159,9 @@ def _websocket_precreated_retry_error_code(
             payload=payload,
             has_other_pending_requests=has_other_pending_requests,
         )
-    if request_state.last_downstream_sequence_number is not None:
-        return None
-    if request_state.downstream_visible:
-        return None
-    if has_other_pending_requests:
-        return None
-    if request_state.response_id is not None:
-        return None
-    if request_state.response_event_count > 0:
-        return None
-    if not request_state.awaiting_response_created:
+    if not request_state.awaiting_response_created or not request_state.before_acceptance(
+        has_other_pending_requests=has_other_pending_requests
+    ):
         return None
     if not request_state.request_text:
         return None
@@ -1218,19 +1247,11 @@ def _websocket_precreated_auth_error_code(
 ) -> str | None:
     if request_state is None:
         return None
-    if request_state.last_downstream_sequence_number is not None:
-        return None
-    if has_other_pending_requests:
-        return None
-    if request_state.response_id is not None:
-        return None
-    if request_state.response_event_count > 0:
-        return None
-    if not request_state.awaiting_response_created:
+    if not request_state.awaiting_response_created or not request_state.before_acceptance(
+        has_other_pending_requests=has_other_pending_requests
+    ):
         return None
     if not request_state.request_text:
-        return None
-    if request_state.downstream_visible:
         return None
     if event_type not in {"error", "response.failed"}:
         return None

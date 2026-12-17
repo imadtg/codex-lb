@@ -57,6 +57,7 @@ from app.modules.proxy.load_balancer import (
     CatalogOmissionQuotaAdmission,
 )
 from app.modules.proxy.tool_call_dedupe import ToolCallDedupeKey
+from app.modules.proxy.usage_refusal import UsageRefusal
 from app.modules.proxy.work_admission import AdmissionLease
 
 logger = logging.getLogger(__name__)
@@ -1354,7 +1355,7 @@ class _WebSocketRequestState:
     # Only a portable, independently verified bridge resend can defer quota
     # recovery from the socket reader to the operation-owning stream.
     bridge_quota_handoff_eligible: bool = False
-    bridge_quota_rejected: bool = False
+    usage_refusal: UsageRefusal | None = None
     recovery_alias_receipt: DurableBridgeAliasRegistrationReceipt | None = None
     logical_thread_key: str | None = None
     bridge_soft_capacity_reroute_allowed: bool = False
@@ -1469,6 +1470,16 @@ class _WebSocketRequestState:
     account_capacity_wait_retry_after_seconds: float | None = None
     capacity_startup_wait_event: asyncio.Event | None = None
     capacity_startup_ready_event: asyncio.Event | None = None
+
+    def before_acceptance(self, *, has_other_pending_requests: bool) -> bool:
+        """Both socket transports require exclusive, unaccepted, invisible work."""
+        return (
+            not has_other_pending_requests
+            and self.response_id is None
+            and self.response_event_count == 0
+            and self.last_downstream_sequence_number is None
+            and not self.downstream_visible
+        )
 
 
 def _revoke_http_bridge_event_queue(request_state: _WebSocketRequestState) -> None:

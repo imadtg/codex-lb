@@ -241,6 +241,7 @@ from app.modules.proxy.tool_call_dedupe import (
 from app.modules.proxy.tool_call_dedupe import (
     response_id_from_payload as tool_call_response_id_from_payload,
 )
+from app.modules.proxy.usage_refusal import UsageRefusal
 
 logger = logging.getLogger("app.modules.proxy.service")
 
@@ -3954,21 +3955,21 @@ class _HTTPBridgeUpstreamEventsMixin:
         retry_error_message = _websocket_event_error_message(event_type, payload)
         # A durably registered operation must be rebound by its owning stream.
         # An in-place socket retry cannot safely transfer its settlement.
-        quota_refusal = (
+        quota_refusal = None
+        if (
             status_request_state is not None
             and event_type in {"error", "response.failed"}
-            and status_request_state.response_id is None
-            and status_request_state.response_event_count == 0
-            and not status_request_state.downstream_visible
-            and not has_other_pending_requests
-            and is_upstream_usage_limit_rejection(
-                error_code=_normalize_error_code(
+            and status_request_state.awaiting_response_created
+            and status_request_state.before_acceptance(has_other_pending_requests=has_other_pending_requests)
+        ):
+            quota_refusal = UsageRefusal.from_upstream(
+                _normalize_error_code(
                     _websocket_event_error_code(event_type, payload),
                     _websocket_event_error_type(event_type, payload),
                 ),
-                message=retry_error_message,
+                _websocket_event_upstream_error(event_type, payload),
+                now=clock.time(),
             )
-        )
         if (
             quota_refusal
             and status_request_state is not None
@@ -3989,7 +3990,7 @@ class _HTTPBridgeUpstreamEventsMixin:
                 "usage_limit_reached",
                 observed_at=received_at,
             )
-            status_request_state.bridge_quota_rejected = True
+            status_request_state.usage_refusal = quota_refusal
             status_request_state.error_http_status_override = 429
             retry_error_code = None
             owner_pinned_quota_error = None
@@ -4746,7 +4747,22 @@ class _HTTPBridgeUpstreamEventsMixin:
         normalize_error_event = (
             (terminal_request_state is None or terminal_request_state.enforce_openai_sdk_contract)
             and (matched_request_state is None or matched_request_state.enforce_openai_sdk_contract)
-        ) or (status_request_state is not None and status_request_state.bridge_quota_rejected)
+        ) or (status_request_state is not None and status_request_state.usage_refusal is not None)
+        if (
+            quota_refusal is not None
+            and status_request_state is not None
+            and event_type in ("error", "response.failed")
+        ):
+            # Native framing must surface message-only refusals to the same
+            # replacement handler as coded ones. Preserve later owner errors.
+            current_code = _normalize_error_code(
+                _websocket_event_error_code(event_type, payload), _websocket_event_error_type(event_type, payload)
+            )
+            if is_upstream_usage_limit_rejection(
+                error_code=current_code, message=_websocket_event_error_message(event_type, payload)
+            ):
+                normalize_error_event = True
+                status_request_state.error_http_status_override = 429
         settlement_payload = payload
         settlement_event = event
         settlement_event_type = event_type

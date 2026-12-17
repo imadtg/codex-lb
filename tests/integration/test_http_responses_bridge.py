@@ -8487,6 +8487,7 @@ async def test_backend_responses_http_bridge_pool_usage_exhaustion_returns_429(a
 async def test_backend_responses_http_bridge_pool_usage_exhaustion_with_retry_hint_is_terminal(
     async_client, monkeypatch
 ):
+    reset = int(time.time()) + 3600
     _install_bridge_settings(monkeypatch, enabled=True)
     select_calls = 0
 
@@ -8499,7 +8500,7 @@ async def test_backend_responses_http_bridge_pool_usage_exhaustion_with_retry_hi
             account=None,
             error_message="Rate limit exceeded. Try again in 300s",
             error_code="usage_limit_reached",
-            resets_at=1_700_003_600,
+            resets_at=reset,
         )
 
     def fail_capacity_wait(**kwargs):
@@ -8526,7 +8527,7 @@ async def test_backend_responses_http_bridge_pool_usage_exhaustion_with_retry_hi
     error = response.json()["error"]
     assert error["code"] == "usage_limit_reached"
     assert error["type"] == "usage_limit_reached"
-    assert error["resets_at"] == 1_700_003_600
+    assert error["resets_at"] == reset
     # Pool exhaustion is not a local overload, so no Retry-After is synthesized;
     # clients read the structured resets_at instead.
     assert "retry-after" not in response.headers
@@ -10445,8 +10446,11 @@ async def test_http_bridge_usage_limit_preserves_reset_and_retires_unavailable_o
     # while preserving the owner's upstream reset horizon; a verified full
     # resend then retires that unavailable owner within the same request.
     failed = await async_client.post(path, json={**body, "input": "continue"}, headers=headers)
-    assert failed.status_code == 502
-    assert failed.json()["error"]["code"] == "stream_incomplete"
+    assert failed.status_code == 429, failed.text
+    error = failed.json()["error"]
+    assert error["code"] == error["type"] == "usage_limit_reached"
+    assert error["resets_at"] == reset_at
+    assert not replacement_upstream.sent_text
     limited = await _get_account(owner_id)
     assert limited.status == AccountStatus.RATE_LIMITED
     assert limited.reset_at == reset_at

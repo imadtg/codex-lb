@@ -34,4 +34,10 @@ The size probes lower the frame budget to 1 MiB and send a slightly larger histo
 
 Forced HTTP probes cover both HTTP 429 and first-event quota rejection across six accounts. The key-scoped cases require exactly one usage reservation, success or exhaustion after four eligible accounts and no dispatch to the unassigned fifth account. Refusal cases cover response identifiers, partial turns, burst throttling and ambiguous transport failures.
 
+### Codex quota recovery
+
+The [handoff and failure requirements](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-the-terminal-usage-refusal-across-attempts) cover native HTTP, public Responses and direct WebSocket turns. Exercise one spent owner, a healthy replacement, two spent accounts in each reset order and an unrelated denial. Include native root turn metadata and verify the next request retains it. A changed prefix or an unfinished tool exchange must remain protected.
+
+For an app-server check, use disposable accounts, a loopback endpoint and default client retries. Run two turns. Include the first assistant message in a completed output item so the follow-up contains the full history. Check both the number of HTTP requests and which accounts received them. An early refusal should produce a typed 429 with the earliest known reset. A refusal after creation must end the stream without sending the turn again. Codex can report that late failure as a usage limit while omitting the reset in its notification. T3 may then need an exhausted usage snapshot to offer “Resume at reset.”
+
 Run the snapshot contention tests separately on a disposable file-backed SQLite store. See the [local writer requirement](../openspec/specs/query-caching/spec.md#requirement-sqlite-snapshot-generation-writes-share-local-writer-admission).

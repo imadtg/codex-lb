@@ -6,6 +6,14 @@ This capability implements OpenAI-compatible behavior for `POST /v1/responses`, 
 
 See `openspec/specs/responses-api-compat/spec.md` for normative requirements.
 
+## Subscription failures across accounts
+
+A root turn ID identifies native client work. Moving a turn still requires a complete portable request and proof that the previous attempt was refused before acceptance. A changed prefix, unresolved tool result, file owner or visible output can prevent that move. An unavailable owner alone says nothing about a subscription reset.
+
+Each attempt records its own usage and health. A caller waiting for the first eligible account needs the earliest known return across those attempts. Within one account its last blocking window determines when it can work. A retry delay is insufficient evidence of a reset. A later failure for a different reason takes precedence.
+
+Before HTTP headers are committed, Codex recognizes a typed usage-limit 429 and can report the reset time. After commitment, Codex retries a rate-limit stream error even after creation. The native terminal quota code stops that retry. The SSE event retains its numeric reset, but an app-server consumer may still need an independent usage snapshot to schedule a resume.
+
 ## Idle Codex upstream loss
 
 After a completed response, an idle physical upstream can lose the context

@@ -393,6 +393,7 @@ from app.modules.proxy.types import (
     RateLimitStatusPayloadData,
     RateLimitWindowSnapshotData,
 )
+from app.modules.proxy.usage_refusal import UsageRefusal
 from app.modules.rate_limit_reset_credits.api import serialize_reset_credit_redeem
 from app.modules.rate_limit_reset_credits.redeem_coordination import RedeemClaimTimeoutError
 from app.modules.rate_limit_reset_credits.store import get_rate_limit_reset_credits_store
@@ -4957,7 +4958,7 @@ async def v1_chat_completions(
                 payload,
                 headers=rate_limit_headers,
             )
-        return _stream_startup_error_response(request, startup_error, headers=rate_limit_headers)
+        return _stream_startup_error_response(request, startup_error, headers=rate_limit_headers, clock=turn_clock)
     if payload.stream:
         stream_options = payload.stream_options
         include_usage = cursor_compat_client or bool(stream_options and stream_options.include_usage)
@@ -7124,6 +7125,7 @@ async def _stream_responses(
                     request,
                     exc,
                     headers=rate_limit_headers,
+                    clock=clock_for(context.service),
                 )
             compact_item = _compact_response_output_item(compact_result)
             if compact_item is None:
@@ -7204,6 +7206,14 @@ async def _stream_responses(
             enforce_openai_sdk_contract=enforce_openai_sdk_contract,
         )
 
+    # App-server clients can use a custom originator. A Codex turn marker
+    # affects error rendering only, never authentication or account affinity.
+    metadata = (payload.model_extra or {}).get("client_metadata")
+    codex_stream = (
+        codex_session_affinity
+        and not forwarded_request
+        and (native_codex_heartbeat or (isinstance(metadata, dict) and "x-codex-turn-metadata" in metadata))
+    )
     probed_source = build_response_stream()
     startup_handoff_tasks: list[asyncio.Task[str]] = []
     capacity_wait_token = _bind_propagated_capacity_startup_wait(capacity_wait_event)
@@ -7289,6 +7299,7 @@ async def _stream_responses(
             return _stream_startup_error_response(
                 request,
                 startup_error,
+                clock=turn_clock,
                 headers={
                     **rate_limit_headers,
                     **_owner_forward_local_refusal_headers(startup_error, forwarded_request=forwarded_request),
@@ -7314,6 +7325,8 @@ async def _stream_responses(
         enforce_openai_sdk_contract=enforce_openai_sdk_contract,
         preserve_native_failure_lifecycle=preserve_native_failure_lifecycle,
         allow_confirmed_transport_give_up=not forwarded_request or framed_owner_relay,
+        clock=turn_clock,
+        codex_stream=codex_stream,
     )
     service_stream = stream
     use_codex_keepalive = native_codex_heartbeat or not enforce_openai_sdk_contract
@@ -8318,6 +8331,26 @@ async def _wait_for_first_stream_probe(
         raise
 
 
+def _normalize_usage_error(error: OpenAIError, *, clock: Clock) -> bool:
+    """Use the same subscription evidence for JSON errors and first-frame refusals."""
+    refusal = UsageRefusal.from_openai(error, now=clock.time())
+    if refusal is None:
+        return False
+    error.type = error.code = USAGE_LIMIT_REACHED
+    error.resets_at = refusal.resets_at
+    return True
+
+
+def _startup_event_error(block: str, *, convert_event_errors: bool, clock: Clock) -> OpenAIErrorEnvelopeModel | None:
+    """A quota refusal must reach Codex while the HTTP status can still change."""
+    envelope = _stream_event_error_envelope(block)
+    if envelope is None or envelope.error is None:
+        return None
+    if _normalize_usage_error(envelope.error, clock=clock):
+        return envelope
+    return envelope if convert_event_errors else None
+
+
 async def _probe_stream_startup_error(
     stream: AsyncIterator[str],
     *,
@@ -8405,13 +8438,12 @@ async def _probe_stream_startup_error(
                 return _prepend_first(None, stream), exc
             if selector_refusal_headers is not None:
                 selector_refusal_headers.update(unattempted_selector_headers(first))
-            if convert_event_errors:
-                first_error = _stream_event_error_envelope(first)
-                if first_error is not None:
-                    aclose = getattr(stream, "aclose", None)
-                    if callable(aclose):
-                        await aclose()
-                    return _prepend_first(None, stream), first_error
+            first_error = _startup_event_error(first, convert_event_errors=convert_event_errors, clock=clock)
+            if first_error is not None:
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+                return _prepend_first(None, stream), first_error
             buffered_before_cleanup_ready.append(first)
             first_task = _create_first_stream_probe_task(stream, scheduler=scheduler)
 
@@ -8441,13 +8473,12 @@ async def _probe_stream_startup_error(
         return _prepend_first(None, stream), exc
     if selector_refusal_headers is not None:
         selector_refusal_headers.update(unattempted_selector_headers(first))
-    if convert_event_errors:
-        first_error = _stream_event_error_envelope(first)
-        if first_error is not None:
-            aclose = getattr(stream, "aclose", None)
-            if callable(aclose):
-                await aclose()
-            return _prepend_first(None, stream), first_error
+    first_error = _startup_event_error(first, convert_event_errors=convert_event_errors, clock=clock)
+    if first_error is not None:
+        aclose = getattr(stream, "aclose", None)
+        if callable(aclose):
+            await aclose()
+        return _prepend_first(None, stream), first_error
     return _prepend_first(first, stream), None
 
 
@@ -8996,6 +9027,7 @@ def _stream_startup_error_response(
     error: ProxyResponseError | OpenAIErrorEnvelopeModel,
     *,
     headers: Mapping[str, str],
+    clock: Clock = REAL_CLOCK,
 ) -> JSONResponse:
     if isinstance(error, ProxyResponseError):
         envelope = _parse_error_envelope(error.payload)
@@ -9003,6 +9035,8 @@ def _stream_startup_error_response(
             envelope,
             default_status=error.status_code,
         )
+        if status_code == 429 and envelope.error is not None:
+            _normalize_usage_error(envelope.error, clock=clock)
         startup_headers = dict(headers)
         retry_after_header = _safe_retry_after_header(
             {"Retry-After": error.retry_after_header} if error.retry_after_header is not None else None
@@ -9707,6 +9741,35 @@ def _merge_collected_output_items(
     return merged
 
 
+def _codex_committed_usage_failure(
+    payload: dict[str, JsonValue], *, response_id: str | None, clock: Clock
+) -> dict[str, JsonValue]:
+    """Codex retries rate_limit_exceeded on SSE, even after response.created.
+    Its terminal quota code prevents a second dispatch of accepted work.
+    """
+    response = payload.get("response")
+    detail = response.get("error") if is_json_mapping(response) else payload.get("error")
+    if not is_json_mapping(detail):
+        return payload
+    error = _parse_openai_error({"error": detail})
+    if error is None:
+        return payload
+    refusal = UsageRefusal.from_openai(error, now=clock.time())
+    if refusal is None:
+        return payload
+    failure = response_failed_event(
+        "insufficient_quota",
+        "Usage limit reached.",
+        USAGE_LIMIT_REACHED,
+        response_id=response_id,
+        resets_at=refusal.resets_at,
+    )
+    if is_json_mapping(response):
+        detail = cast(dict[str, JsonValue], failure["response"]["error"])
+        return {**payload, "response": {**response, "error": detail}}
+    return cast(dict[str, JsonValue], failure)
+
+
 async def _normalize_public_responses_stream(
     stream: AsyncIterator[str],
     *,
@@ -9714,6 +9777,8 @@ async def _normalize_public_responses_stream(
     forward_unparseable_data: bool = False,
     preserve_native_failure_lifecycle: bool = False,
     allow_confirmed_transport_give_up: bool = True,
+    clock: Clock = REAL_CLOCK,
+    codex_stream: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Normalize upstream SSE for public-contract and native Codex clients.
 
@@ -9877,6 +9942,12 @@ async def _normalize_public_responses_stream(
                     failure_phase="upstream",
                 )
             raw_event_type = payload.get("type")
+            if codex_stream and raw_event_type in ("response.failed", "error"):
+                payload = _codex_committed_usage_failure(
+                    payload,
+                    response_id=native_response_id or _response_id_from_event_payload(payload),
+                    clock=clock,
+                )
             if (
                 enforce_openai_sdk_contract
                 and isinstance(raw_event_type, str)
@@ -9920,7 +9991,11 @@ async def _normalize_public_responses_stream(
             )
             if synthetic_created is not None and synthetic_created_sequence is not None:
                 synthetic_created["sequence_number"] = synthetic_created_sequence
-            if preserve_native_failure_lifecycle and native_response_id is None and event_type == "response.created":
+            if (
+                (preserve_native_failure_lifecycle or codex_stream)
+                and native_response_id is None
+                and event_type == "response.created"
+            ):
                 native_response_id = _response_id_from_event_payload(normalized_payload)
             if not enforce_openai_sdk_contract and event_type in {"error", "response.failed"}:
                 terminal_seen = True
@@ -10105,6 +10180,7 @@ def _public_response_failed_event_blocks_from_error(
             error_type or "server_error",
             response_id=f"resp_{error.code or 'upstream_error'}",
             error_param=error.param_state,
+            resets_at=error.resets_at,
         ),
     )
     failed_payload["sequence_number"] = sequence_number + int(include_created)

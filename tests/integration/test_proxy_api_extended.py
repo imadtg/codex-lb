@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import time
 from collections import Counter
 from types import SimpleNamespace
 from typing import Any, cast
@@ -4555,6 +4556,7 @@ async def test_proxy_stream_drops_forwarded_headers(async_client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_proxy_stream_usage_limit_returns_http_error(async_client, monkeypatch):
+    reset = int(time.time()) + 3600
     raw_account_id = "acc_stream_usage_limit"
     expected_account_id = await _import_account(async_client, raw_account_id, "stream-usage-limit@example.com")
 
@@ -4567,7 +4569,7 @@ async def test_proxy_stream_usage_limit_returns_http_error(async_client, monkeyp
                     "type": "usage_limit_reached",
                     "message": "The usage limit has been reached",
                     "plan_type": "plus",
-                    "resets_at": 1767612327,
+                    "resets_at": reset,
                 }
             },
         )
@@ -4590,7 +4592,7 @@ async def test_proxy_stream_usage_limit_returns_http_error(async_client, monkeyp
     error = response.json()["error"]
     assert error["type"] == "usage_limit_reached"
     assert error["plan_type"] == "plus"
-    assert error["resets_at"] == 1767612327
+    assert error["resets_at"] == reset
 
     async with SessionLocal() as session:
         acc = await session.get(Account, expected_account_id)
