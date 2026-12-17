@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.core.openai.model_registry import ModelRegistry, canonical_service_tier_value
+from app.core.openai.model_registry import ModelRegistry, ModelRegistrySnapshot, canonical_service_tier_value
 from app.core.plan_types import account_plan_matches_allowed, normalize_account_plan_type
 from app.db.models import Account, AdditionalUsageHistory
 from app.modules.proxy.additional_model_limits import get_additional_quota_key_for_model_id
@@ -39,6 +39,15 @@ class _ModelAccountFilterResult:
     applied_service_tier: str | None = None
 
 
+def known_model_omission(snapshot: ModelRegistrySnapshot | None, account: Account, model: str) -> bool:
+    """A partial catalog can exclude a known peer, never an undiscovered one."""
+    if snapshot is None or snapshot.account_plans.get(account.id) != account.plan_type:
+        return False
+    # Bootstrap and operator mappings alone say nothing about individual accounts.
+    advertisers = snapshot.model_accounts.get(model) or snapshot.model_accounts.get(_normalize_model_id(model))
+    return bool(advertisers) and account.id not in advertisers
+
+
 def _filter_accounts_for_model_with_catalog_evidence(
     accounts: list[Account],
     model: str,
@@ -47,6 +56,7 @@ def _filter_accounts_for_model_with_catalog_evidence(
     service_tier: str | None = None,
     additional_quota_can_override_account_catalog: bool = False,
 ) -> _ModelAccountFilterResult:
+    snapshot = None
     account_indexes_cover_selection = True
     get_snapshot = getattr(registry, "get_snapshot", None)
     if callable(get_snapshot):
@@ -58,6 +68,12 @@ def _filter_accounts_for_model_with_catalog_evidence(
     general_model_account_ids = (
         account_ids_for_model(model) if callable(account_ids_for_model) and account_indexes_cover_selection else None
     )
+    if general_model_account_ids is None:
+        # Leave unknown peers eligible. Retain the omission set even when
+        # fresh additional quota may authorize an exception for bridge reuse.
+        omissions = {a.id for a in accounts if known_model_omission(snapshot, a, model)}
+        if omissions:
+            general_model_account_ids = frozenset(a.id for a in accounts if a.id not in omissions)
     if general_model_account_ids is None or additional_quota_can_override_account_catalog:
         model_accounts = accounts
     else:

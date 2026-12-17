@@ -44,6 +44,7 @@ from app.modules.api_keys.service import (
     ApiKeyUsageReservationData,
 )
 from app.modules.model_sources.selection import ResponsesModelSourceOwnership
+from app.modules.proxy._load_balancer.model_eligibility import known_model_omission
 from app.modules.proxy.affinity import _AffinityPolicy
 from app.modules.proxy.affinity_observation import AffinityObservation
 from app.modules.proxy.helpers import _normalize_error_code, _parse_openai_error, classify_upstream_failure
@@ -1647,6 +1648,7 @@ def _http_bridge_session_supports_service_tier(
         if callable(is_suppressed_model) and is_suppressed_model(request_model):
             return False
         return True
+    snapshot = None
     account_indexes_cover_owner = True
     current_account_plan: str | None = None
     current_account_plan_is_authoritative = False
@@ -1663,7 +1665,11 @@ def _http_bridge_session_supports_service_tier(
         if callable(account_ids_for_model) and account_indexes_cover_owner
         else None
     )
-    model_catalog_omits_account = model_account_ids is not None and session.account.id not in model_account_ids
+    model_catalog_omits_account = (
+        session.account.id not in model_account_ids
+        if model_account_ids is not None
+        else known_model_omission(snapshot, session.account, request_model)
+    )
     quota_admission_matches = (
         session.catalog_omission_quota_admission is not None
         and session.catalog_omission_quota_admission.matches(

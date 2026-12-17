@@ -522,11 +522,11 @@ The system MUST distinguish an account catalog that successfully omitted a
 capability from an account catalog that could not be fetched. If any active
 account has neither a current nor retained last-known catalog, account-level
 capability indexes MUST NOT be treated as authoritative and selection MUST use
-the existing plan-level fallback. Operator-mapped model slugs MUST NOT be
+the existing plan-level fallback for accounts with unknown catalogs. Operator-mapped model slugs MUST NOT be
 rejected solely because they are absent from subscription catalog discovery.
 An otherwise authoritative snapshot whose account set does not cover every
-currently selectable account MUST likewise degrade to plan-level routing until
-account catalog coverage catches up.
+currently selectable account MUST likewise use plan eligibility for uncovered accounts.
+Known omissions remain effective under the partial discovery rule.
 
 When there is no authoritative account coverage — including partial refreshes
 after prior successful cycles and when every account is removed and live
@@ -607,7 +607,7 @@ an operator-mapped slug that has no catalog evidence at all.
 - **AND** a newly imported or reactivated account becomes selectable before the next catalog refresh
 - **WHEN** request selection evaluates model or service-tier support
 - **THEN** account-level indexes are treated as incomplete
-- **AND** selection degrades to plan-level routing
+- **AND** selection uses plan eligibility for uncovered accounts
 
 #### Scenario: Bridge owner is newer than registry coverage
 
@@ -1451,3 +1451,12 @@ of client capability metadata and MUST NOT imply support for additional tools.
 - **GIVEN** an eligible source model declares an empty instruction string
 - **WHEN** a client requests its Codex catalog entry
 - **THEN** the entry contains the empty string without substituting bundled instructions
+
+### Requirement: Preserve known model omissions during incomplete discovery
+
+For a model advertised by at least one subscription account, plan fallback MUST exclude accounts with a known current-plan catalog omitting that model. Accounts without evidence MUST retain plan fallback. Discovery-only metadata, operator aliases and existing separately metered quota exceptions MUST retain their existing rules.
+
+#### Scenario: One catalog is missing
+
+- **WHEN** one account advertises a model, a second omits it and a third has no catalog
+- **THEN** selection and bridge reuse exclude the second account and retain ordinary plan checks for the third.
