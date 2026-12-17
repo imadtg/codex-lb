@@ -780,3 +780,5 @@ and account policy. See [routing](../../../docs/routing.md).
 ### Raw Codex handoff after an image
 
 Current-turn images still bypass the HTTP bridge. The first successful raw response records its newly issued turn token with the API key and logical thread in a bounded local index. A follow-up may use it to find the same account when the bridge has no owner yet. Restart, eviction and requests to another replica can lose this evidence. Missing evidence still cannot authorize cross-account replay. The native wire format may omit local annotations from ID-bearing developer text after a fully matched tool result.
+
+A failed ciphertext reconnect can leave the original reader waiting on a socket that lost its session registry entry. Once the original error is delivered, the normal drain path owns cleanup. The guard checks socket identity so that a replacement remains independent.

@@ -5534,6 +5534,7 @@ class _HTTPBridgeRequestSubmitMixin:
         # Keep the request in session.pending_requests if the replay raises
         # UpstreamWebSocketTransportError so the reader failure path can
         # publish its terminal event; only clean up on a normal False return.
+        original_upstream = session.upstream
         previous_preserve_upstream_terminal = request_state.preserve_upstream_terminal_on_retry_failure
         request_state.preserve_upstream_terminal_on_retry_failure = True
         try:
@@ -5542,6 +5543,11 @@ class _HTTPBridgeRequestSubmitMixin:
             request_state.preserve_upstream_terminal_on_retry_failure = previous_preserve_upstream_terminal
         if not retried:
             async with session.pending_lock:
+                # A failed reconnect leaves the original reader on a detached socket.
+                # Let its normal drain path finish publishing this rejection first.
+                if session.closed and session.upstream is original_upstream and not session.handoff_in_progress:
+                    session.upstream_control.reconnect_requested = True
+                    session.upstream_control.retire_after_drain = True
                 if request_state in session.pending_requests:
                     session.pending_requests.remove(request_state)
                     if _http_bridge_request_counts_against_queue(request_state):

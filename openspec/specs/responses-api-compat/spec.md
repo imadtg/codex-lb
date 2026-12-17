@@ -12697,3 +12697,12 @@ A completed native raw response with a newly synthesized turn token SHALL bind t
 
 - **WHEN** an inline image went over the raw path and the client echoes the issued token with the tool result
 - **THEN** the bridge dispatches once to the account that completed the image request.
+
+### Requirement: Retire a closed bridge after failed ciphertext recovery
+
+If a bridge cannot reconnect after invalid encrypted content, it MUST return the original rejection once and retire the closed connection after drain. It MUST NOT start a third attempt or close a replacement connection.
+
+#### Scenario: Reconnection fails
+
+- **WHEN** the provider rejects encrypted content and the recovery connection fails
+- **THEN** the client receives the original error and the old reader and its receive waiter terminate.

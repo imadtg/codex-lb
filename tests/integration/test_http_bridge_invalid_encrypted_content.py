@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -329,6 +330,15 @@ async def test_failed_reconnect_during_retry_preserves_original_rejection(async_
         return target
 
     connect_calls = 0
+    readers = []
+    spawn = proxy_module.ProxyService._spawn_http_bridge_upstream_reader
+
+    def track_reader(self, session):
+        reader = spawn(self, session)
+        readers.append(reader)
+        return reader
+
+    monkeypatch.setattr(proxy_module.ProxyService, "_spawn_http_bridge_upstream_reader", track_reader)
 
     async def fake_connect(headers, access_token, account_id_header, **kwargs):
         del headers, access_token, account_id_header, kwargs
@@ -353,3 +363,13 @@ async def test_failed_reconnect_during_retry_preserves_original_rejection(async_
     assert error["type"] == "invalid_request_error", raw
     assert "could not be verified" in error["message"], raw
     assert connect_calls == 2
+    assert len(readers) == 1
+    try:
+        _, pending = await asyncio.wait(readers, timeout=2)
+        assert not pending
+        assert upstream.closed
+    finally:
+        for reader in readers:
+            if not reader.done():
+                reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
