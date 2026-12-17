@@ -1505,3 +1505,12 @@ Source usage parsing MUST preserve reported nonnegative integer reasoning tokens
 - **WHEN** a later event's usage object fails validation
 - **THEN** the earlier snapshot is cleared and settlement uses the existing unavailable-usage behavior unless a newer event provides valid usage
 - **AND** an event with no usage object leaves the current snapshot unchanged
+
+### Requirement: Retain content-free continuity diagnostics
+
+Offline continuity diagnostics MUST report classification outcomes without emitting request contents or credentials. Online decision evidence MUST use bounded categories and MUST NOT expose history, credentials or account identifiers.
+
+#### Scenario: Private input fails classification
+
+- **WHEN** an unsupported field carries private content
+- **THEN** the report identifies the failed check and omits both the supplied name and value.

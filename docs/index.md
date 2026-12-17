@@ -16,6 +16,8 @@ Load balancer for ChatGPT accounts. Pool multiple accounts, track usage, manage 
 
 ## Where to go
 
+- [Downstream verification](downstream-verification.md) and [handoff experiments](continuity-replay-relaxations.md)
+
 - [Getting Started](getting-started.md) — Docker / uvx quick start, remote bootstrap token
 - [Client Setup](client-setup.md) — Codex CLI, OpenCode, OpenClaw, Python SDK
 - [Configuration](configuration.md) — the few settings that matter

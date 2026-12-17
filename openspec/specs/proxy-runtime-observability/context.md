@@ -131,3 +131,5 @@ including multi-line data and CRLF split across network chunks. Forwarding still
 yields original upstream bytes. Source routing, metric qualification and report
 cohorts are unchanged. See the optional-source-metrics requirement in spec.md and
 `openspec/changes/archive/2026-09-28-harden-model-source-usage/verification.md`.
+
+Continuity decisions use bounded stage and reason categories. Correlate decisions with the offline timeline and synthetic probes. Keep private request bodies and credentials out of evidence files.

@@ -1,0 +1,100 @@
+{
+  "date": "2026-12-17",
+  "client": "0.178.0",
+  "free_accounts": 3,
+  "ordered_pairs": 6,
+  "seeds": {
+    "number": 17122026,
+    "code": 1821
+  },
+  "models": {
+    "gpt-5.6-luna": {
+      "number_starts": 24,
+      "number_eligible": 23,
+      "number": {
+        "b": {
+          "valid_pairs": 23,
+          "matches": 17,
+          "matches_of_42": 4
+        },
+        "cross": {
+          "valid_pairs": 23,
+          "matches": 4,
+          "matches_of_42": 4
+        },
+        "strip": {
+          "valid_pairs": 23,
+          "matches": 3,
+          "matches_of_42": 3
+        },
+        "omit": {
+          "valid_pairs": 23,
+          "matches": 5,
+          "matches_of_42": 5
+        }
+      },
+      "code_starts": 6,
+      "code": {
+        "b": {
+          "valid_outputs": 6,
+          "valid_pairs": 6,
+          "matches": 6
+        },
+        "cross": {
+          "valid_outputs": 0,
+          "valid_pairs": 0,
+          "matches": 0
+        },
+        "omit": {
+          "valid_outputs": 0,
+          "valid_pairs": 0,
+          "matches": 0
+        }
+      }
+    },
+    "gpt-6-luna": {
+      "number_starts": 24,
+      "number_eligible": 24,
+      "number": {
+        "b": {
+          "valid_pairs": 24,
+          "matches": 22,
+          "matches_of_42": 8
+        },
+        "cross": {
+          "valid_pairs": 23,
+          "matches": 5,
+          "matches_of_42": 5
+        },
+        "strip": {
+          "valid_pairs": 24,
+          "matches": 4,
+          "matches_of_42": 4
+        },
+        "omit": {
+          "valid_pairs": 21,
+          "matches": 1,
+          "matches_of_42": 1
+        }
+      },
+      "code_starts": 6,
+      "code": {
+        "b": {
+          "valid_outputs": 5,
+          "valid_pairs": 5,
+          "matches": 5
+        },
+        "cross": {
+          "valid_outputs": 0,
+          "valid_pairs": 0,
+          "matches": 0
+        },
+        "omit": {
+          "valid_outputs": 0,
+          "valid_pairs": 0,
+          "matches": 0
+        }
+      }
+    }
+  }
+}

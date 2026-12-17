@@ -180,6 +180,7 @@ from app.modules.proxy.cap_partitioning import (
     get_cap_partition,
     partition_cap,
 )
+from app.modules.proxy.continuity_diagnostics import record_selection_decision
 from app.modules.proxy.fair_share import (
     ApiKeyFairShareDenialError,
     FairShareDecision,
@@ -892,14 +893,40 @@ class LoadBalancer:
         ):
             set_normal()
 
+        def failed(
+            code: str | None,
+            message: str | None,
+            *,
+            resets_at: int | None = None,
+            hard_affinity_owner_excluded: bool = False,
+            continuity_owner_no_longer_exists: bool = False,
+        ) -> AccountSelection:
+            if not redact_sensitive_details:
+                record_selection_decision(
+                    selected_account_id=None,
+                    required_account_id=required_account_id,
+                    model=model,
+                    error_code=code,
+                    candidate_count=len(selection_inputs.accounts),
+                    excluded_count=len(excluded_ids),
+                    owner_restricted=owner_restricted_selection,
+                )
+            return AccountSelection(
+                account=None,
+                error_message=message,
+                error_code=code,
+                resets_at=resets_at,
+                hard_affinity_owner_excluded=hard_affinity_owner_excluded,
+                continuity_owner_no_longer_exists=continuity_owner_no_longer_exists,
+            )
+
         if selection_inputs.error_code in {
             CONTINUITY_OWNER_UNAVAILABLE,
             CONTINUITY_OWNER_POLICY_CONFLICT,
         }:
-            return AccountSelection(
-                account=None,
-                error_message=selection_inputs.error_message,
-                error_code=selection_inputs.error_code,
+            return failed(
+                selection_inputs.error_code,
+                selection_inputs.error_message,
                 continuity_owner_no_longer_exists=selection_inputs.error_code == CONTINUITY_OWNER_UNAVAILABLE,
             )
 
@@ -907,10 +934,8 @@ class LoadBalancer:
             # The required owner came from a file/response/bridge index,
             # while the raw row may be legacy turn-state ownership. Neither
             # source can be discarded or rewritten to resolve a conflict.
-            return AccountSelection(
-                account=None,
-                error_message="Account-owned continuity sources conflict; retry the logical turn",
-                error_code="continuity_owner_conflict",
+            return failed(
+                "continuity_owner_conflict", "Account-owned continuity sources conflict; retry the logical turn"
             )
 
         selected_snapshot: Account | None = None
@@ -927,20 +952,12 @@ class LoadBalancer:
             and legacy_existing_account_id is None
             and len(selection_inputs.effective_continuity_owner_candidates) != 1
         ):
-            return AccountSelection(
-                account=None,
-                error_message=_AMBIGUOUS_CONVERSATION_OWNER_MESSAGE,
-                error_code=_AMBIGUOUS_CONVERSATION_OWNER_CODE,
-            )
+            return failed(_AMBIGUOUS_CONVERSATION_OWNER_CODE, _AMBIGUOUS_CONVERSATION_OWNER_MESSAGE)
         # Transient routing errors are secondary to ownership ambiguity. An
         # empty additional-quota pool cannot prove which account owns a
         # conversation that was ambiguous before that filter ran.
         if selection_inputs.error_code is not None and not selection_inputs.accounts:
-            return AccountSelection(
-                account=None,
-                error_message=selection_inputs.error_message,
-                error_code=selection_inputs.error_code,
-            )
+            return failed(selection_inputs.error_code, selection_inputs.error_message)
         if sticky_key is None:
             unbound_request = UnboundSelectionRequest(
                 prefer_earlier_reset_accounts=prefer_earlier_reset_accounts,
@@ -987,11 +1004,7 @@ class LoadBalancer:
             selection_error_code = unbound_outcome.error_code
             selection_resets_at = unbound_outcome.resets_at
             if unbound_outcome.disposition == "direct_error":
-                return AccountSelection(
-                    account=None,
-                    error_message=error_message,
-                    error_code=selection_error_code,
-                )
+                return failed(selection_error_code, error_message)
             if (
                 selected_snapshot is not None
                 and selected_lease is not None
@@ -1077,11 +1090,7 @@ class LoadBalancer:
             selection_resets_at = sticky_outcome.resets_at
             hard_affinity_owner_excluded = sticky_outcome.hard_affinity_owner_excluded
             if sticky_outcome.disposition == "direct_error":
-                return AccountSelection(
-                    account=None,
-                    error_message=error_message,
-                    error_code=selection_error_code,
-                )
+                return failed(selection_error_code, error_message)
 
         if selected_snapshot is None:
             logger.warning(
@@ -1100,19 +1109,11 @@ class LoadBalancer:
                 and error_message.startswith("opportunistic burn window closed")
             )
             if opportunistic_policy_blocked:
-                return AccountSelection(
-                    account=None,
-                    error_message=error_message,
-                    error_code=OPPORTUNISTIC_BURN_WINDOW_CLOSED,
-                )
+                return failed(OPPORTUNISTIC_BURN_WINDOW_CLOSED, error_message)
             if required_continuity_owner and selection_error_code is None:
                 selection_error_code = CONTINUITY_OWNER_UNAVAILABLE
             if traffic_class == TRAFFIC_CLASS_OPPORTUNISTIC and error_message and selection_error_code is None:
-                return AccountSelection(
-                    account=None,
-                    error_message=error_message,
-                    error_code=OPPORTUNISTIC_BURN_WINDOW_CLOSED,
-                )
+                return failed(OPPORTUNISTIC_BURN_WINDOW_CLOSED, error_message)
             if error_message == "No available accounts" and not owner_restricted_selection:
                 set_degraded("all upstream accounts are unavailable")
                 error_message = _format_degraded_error_message(error_message)
@@ -1122,10 +1123,9 @@ class LoadBalancer:
                 and (selection_inputs.accounts or selection_inputs.error_code is not None)
             ):
                 set_normal()
-            return AccountSelection(
-                account=None,
-                error_message=error_message,
-                error_code=selection_error_code,
+            return failed(
+                selection_error_code,
+                error_message,
                 resets_at=selection_resets_at,
                 hard_affinity_owner_excluded=hard_affinity_owner_excluded,
             )
