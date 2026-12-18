@@ -184,6 +184,9 @@ IGNORE_INBOUND_HEADERS = {
     CODEX_INSTALLATION_ID_HEADER,
     CODEX_ROUTING_HINT_HEADER,
     CODEX_LB_REQUIRED_CAPABILITY_HEADER,
+    "x-codex-lb-reset-client",
+    "x-codex-lb-reset-thread",
+    "x-codex-lb-reset-turn",
     "true-client-ip",
 }
 INTERNAL_OPENAI_UPSTREAM_HEADERS = frozenset(

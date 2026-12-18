@@ -84,3 +84,30 @@ When a search action has an unknown reference and its owner refuses the request 
 ### Retrying with an image after quota exhaustion
 
 A screenshot can move a follow-up from the bridge to direct HTTP. When all usable accounts have confirmed exhausted windows, the next request should receive a usage-limit response with the earliest authoritative reset. Accounts with expired or revoked credentials no longer hide that result. A warning that leaves a usable access token still participates in routing. The real-client test `turn-reset-retry` covers a late stream failure followed by an image attachment after usage refresh.
+
+## Optional T3 reset lookup without the startup wait
+
+The [handoff decisions](continuity-decisions.md) explain when a failed turn can move. For an accepted turn the original quota failure must reach the client once, even when it arrives after the HTTP headers.
+
+With Codex 0.178.0, the regular ChatGPT login can answer `account/rateLimits/read` from the account backend. The custom command-auth provider cannot. Its [usage URL](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/codex-api/src/endpoint/usage.rs) expects monthly USD spend. T3 also ignores a snapshot labeled with the custom provider ID for the main allowance. This adapter uses T3's existing reset-message parser and leaves the native account RPC unchanged. WebSockets can carry late quota events, but an isolated follow-up sent only a delta. Keep full HTTP resends when testing this path.
+
+### Setup
+
+Use a server containing this change, one proxy worker, native Responses over HTTP, API-key authentication and a T3 provider that starts a local Codex stdio app-server. Install the executable [launcher](../scripts/codex_turn_reset.py) on the host running T3's Codex process. It needs Python 3.10 or newer. Select it as the provider's Codex binary and set these variables in its trusted launch environment.
+
+```sh
+export LB_CODEX_BINARY="$(command -v codex)"
+export LB_RESET_BASE_URL="http://127.0.0.1:2455/backend-api/codex"
+export LB_RESET_KEY_FILE="$HOME/.config/codex-lb/client-api-key"
+export LB_RESET_PROVIDER="codex-lb"
+```
+
+Use the same trusted native provider base URL and key file as the configured Codex provider. For a remote proxy use its HTTPS origin and native path. The launcher sends the key to the configured URL. It rejects redirects and cleartext non-loopback URLs. Point the binary at the real Codex executable to avoid recursion. Omit the base URL or return to the original Codex binary to disable the launcher. No service or client settings change on installation of the proxy alone.
+
+### What to expect
+
+The launcher sets a random client identifier in the provider headers. For an authenticated, visible-quota turn with valid thread and turn IDs the proxy skips the post-creation wait. It retains a confirmed reset in memory for up to 60 seconds after failure. The bounded store holds at most 2,048 active or recent turn entries. A new request for the same identity supersedes the old entry. No prompts or account credentials are stored there.
+
+On a terminal usage error missing a reset time, the launcher reads `GET /backend-api/codex/turn-reset` with the same key and the client, thread and turn identifiers. It appends the local reset time in Codex's usual format. T3 rounds to the next minute. The time comes from that refusal and does not claim that the entire pool is unavailable. There is no global usage notification. A mismatch, hidden quota, eviction, restart or another worker can leave the error unchanged. A lookup can delay the failure notification and other stdio output during that read. The socket timeout is two seconds. Healthy turns make no extra request.
+
+Run the client suite above with the T3 variables to exercise both immediate and delayed usage failures. The test rejects any use of the quota startup probe, requires no reset header, checks one dispatch of the failed turn and exercises schedule and cancel in T3. It uses synthetic accounts and a buffered HTTP relay, so it cannot measure production time to first token.

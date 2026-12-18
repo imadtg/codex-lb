@@ -1,6 +1,7 @@
 """Real Codex with isolated HOME, in-process proxy, fake accounts and no live upstream."""
 
 import asyncio
+import base64
 import http.server
 import json
 import os
@@ -15,7 +16,11 @@ import pytest
 
 import app.modules.proxy.service as proxy
 from app.core.errors import openai_error
+from app.db.models import Account, AccountStatus
+from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
+from app.modules.proxy.account_cache import get_account_selection_cache
+from app.modules.usage.repository import UsageRepository
 from tests.integration.test_downstream_continuity import (  # noqa: F401
     NATIVE,
     _cleanup_http_bridge_sessions,
@@ -44,10 +49,31 @@ wire_api="responses"
 supports_websockets=false
 env_key="LAB_KEY"
 """)
+    command = [os.environ["LAB_CODEX"], "app-server", "--listen", "stdio://"]
+    extra = {}
+    if case.startswith("turn-reset"):
+        import sys
+
+        command = [sys.executable, str(Path(__file__).parents[2] / "scripts/codex_turn_reset.py"), *command[1:]]
+        (tmp / "test-key").write_text("fake")
+        config = tmp / "config.toml"
+        config.write_text(
+            config.read_text().replace(
+                'env_key="LAB_KEY"',
+                'requires_openai_auth=false\n[model_providers.lab.auth]\ncommand="/usr/bin/echo"\nargs=["fake"]',
+            )
+        )
+        extra = {
+            "LB_CODEX_BINARY": os.environ["LAB_CODEX"],
+            "LB_RESET_BASE_URL": f"http://127.0.0.1:{srv.server_port}/backend-api/codex",
+            "LB_RESET_KEY_FILE": str(tmp / "test-key"),
+            "LB_RESET_PROVIDER": "lab",
+        }
     proc = subprocess.Popen(
-        [os.environ["LAB_CODEX"], "app-server", "--listen", "stdio://"],
+        command,
         cwd=tmp,
         env={
+            **extra,
             "HOME": str(tmp),
             "CODEX_HOME": str(tmp),
             "LAB_KEY": "fake",
@@ -96,8 +122,17 @@ env_key="LAB_KEY"
         tid = rpc(
             "thread/start", {"cwd": str(tmp), "ephemeral": True, "approvalPolicy": "never", "sandbox": "read-only"}, 2
         )["thread"]["id"]
-        for i in range(3 if case == "handoff" else 2):
-            rpc("turn/start", {"threadId": tid, "input": [{"type": "text", "text": "Say OK."}]}, 3 + i)
+        for i in range(3 if case in ("handoff", "turn-reset-retry") else 2):
+            inputs = [{"type": "text", "text": "Say OK."}]
+            if case == "turn-reset-retry" and i == 2:
+                image = tmp / "retry.png"
+                image.write_bytes(
+                    base64.b64decode(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                    )
+                )
+                inputs.append({"type": "localImage", "path": str(image)})
+            rpc("turn/start", {"threadId": tid, "input": inputs}, 3 + i)
             while True:
                 msg = q.get(timeout=45)
                 if msg.get("method") == "account/rateLimits/updated":
@@ -116,6 +151,9 @@ env_key="LAB_KEY"
                     )
                     if i == 0 or (i == 1 and case == "handoff"):
                         assert turn["status"] == "completed"
+                    elif case == "turn-reset-retry" and i == 1:
+                        assert err["codexErrorInfo"] == "usageLimitExceeded" and "Try again at" in err["message"]
+                        snapshots.clear()
                     else:
                         return err, snapshots
                     break
@@ -129,18 +167,64 @@ env_key="LAB_KEY"
         th.join(3)
 
 
-@pytest.mark.parametrize("case", ["single", "spare", "accepted", "delayed", "visible", "handoff", "disconnect"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "single",
+        "spare",
+        "accepted",
+        "delayed",
+        "visible",
+        "turn-reset",
+        "turn-reset-immediate",
+        "turn-reset-retry",
+        "handoff",
+        "disconnect",
+    ],
+)
 async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case):
     def blocked(*a, **kw):
         raise AssertionError("No live connections")
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
+    accounts = []
     for i in range(1 if case == "single" else 2):
-        await _import_account(async_client, f"lab{i}", f"lab{i}@example.com")
+        accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
+
+    async def exhaust_pool():
+        # Simulate the usage refresh between the late refusal and the image retry.
+        revoked = await _import_account(async_client, "revoked", "revoked@example.com", plan_type="free")
+        async with SessionLocal() as session:
+            blocked_account = await session.get(Account, revoked)
+            assert blocked_account is not None
+            blocked_account.status = AccountStatus.REAUTH_REQUIRED
+            blocked_account.deactivation_reason = "Authentication token revoked - re-login required"
+            for account_id in accounts:
+                row = await session.get(Account, account_id)
+                assert row is not None
+                row.status = AccountStatus.RATE_LIMITED
+                row.reset_at = int(time.time()) + 3600
+                await UsageRepository(session).add_entry(
+                    account_id=account_id,
+                    used_percent=100.0,
+                    window="primary",
+                    reset_at=row.reset_at,
+                    window_minutes=300,
+                )
+        get_account_selection_cache().invalidate()
+
     key = await _key(async_client, "test")
+    if case.startswith("turn-reset"):
+
+        async def unexpected_wait(*args, **kwargs):
+            pytest.fail("subscribed native turns must not wait for quota after creation")
+
+        monkeypatch.setattr("app.modules.proxy.api._probe_codex_quota_prefix", unexpected_wait)
     seen = []
     posts = []
+    reads = []
+    reset_headers = []
 
     class WS(_FakeBridgeUpstreamWebSocket):
         account: str
@@ -196,7 +280,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
                 return
             self.sent_text.append(text)
-            if case in ("accepted", "delayed", "visible"):
+            if case in ("accepted", "delayed", "visible", "turn-reset", "turn-reset-immediate", "turn-reset-retry"):
                 await self._messages.put(
                     _FakeUpstreamMessage(
                         "text",
@@ -205,7 +289,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                         ),
                     )
                 )
-            if case == "visible":
+            if case in ("visible", "turn-reset", "turn-reset-retry"):
                 frame = {
                     "type": "response.output_text.delta",
                     "item_id": "msg_early",
@@ -228,6 +312,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             frame = await super().receive()
             if case == "delayed" and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.sleep(0.15)
+            if case in ("turn-reset", "turn-reset-retry") and frame.text and json.loads(frame.text)["type"] == "error":
+                await asyncio.sleep(0.65)
             return frame
 
     async def connect(headers, token, account_id, **kwargs):
@@ -247,7 +333,16 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             pass
 
         def do_GET(self):
-            self.send_error(404)
+            if self.path != "/backend-api/codex/turn-reset" or self.headers.get("Authorization") != "Bearer fake":
+                return self.send_error(404)
+            headers = {k: v for k, v in self.headers.items() if k.lower().startswith("x-codex-lb-")}
+            headers["Authorization"] = "Bearer " + key["key"]
+            response = asyncio.run_coroutine_threadsafe(client.get(self.path, headers=headers), loop).result(5)
+            reads.append(response.status_code)
+            self.send_response(response.status_code)
+            self.send_header("Content-Length", str(len(response.content)))
+            self.end_headers()
+            self.wfile.write(response.content)
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
@@ -258,6 +353,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 posts.append(None)
                 self.close_connection = True
                 return
+            if case == "turn-reset-retry" and len(posts) == 2:
+                assert b"input_image" in body
+                asyncio.run_coroutine_threadsafe(exhaust_pool(), loop).result(12)
             headers = {
                 k: v
                 for k, v in self.headers.items()
@@ -266,6 +364,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             headers["Authorization"] = "Bearer " + key["key"]
             r = asyncio.run_coroutine_threadsafe(client.post(NATIVE, content=body, headers=headers), loop).result(34)
             posts.append(r.status_code)
+            reset_headers.append(r.headers.get("x-codex-primary-reset-at"))
             self.send_response(r.status_code)
             for k, v in r.headers.items():
                 if k.lower().startswith("x-codex-") or k.lower() in ("content-type", "retry-after"):
@@ -293,7 +392,10 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         assert posts == [200, None, 200] and not err
         assert len(seen) == 2 and seen[0] == seen[1]
         return
-    assert posts == [200, 429 if case == "single" else 200]
+    if case == "turn-reset-retry":
+        assert posts == [200, 200, 429]
+    else:
+        assert posts == [200, 429 if case == "single" else 200]
     if case == "spare":
         assert not err and len(seen) == 3 and seen[0] != seen[-1]
     else:
@@ -303,6 +405,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
 
     if case in ("accepted", "delayed", "visible"):
         assert any((w.get("primary") or {}).get("usedPercent") == 100 for w in snapshots)
+    if case.startswith("turn-reset"):
+        assert reads[:1] == [200] and reset_headers[:2] == [None, None]
+        assert "Try again at" in err["message"]
+        if case != "turn-reset-retry":
+            assert reads == [200]
+            assert not any((w.get("primary") or {}).get("usedPercent") == 100 for w in snapshots)
     if os.getenv("LAB_T3"):
         subprocess.run(
             [

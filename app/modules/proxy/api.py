@@ -285,6 +285,7 @@ from app.modules.model_sources.selection import (
 from app.modules.proxy import affinity as proxy_affinity_module
 from app.modules.proxy import images_service as images_service_module
 from app.modules.proxy import service as proxy_service_module
+from app.modules.proxy import turn_reset
 from app.modules.proxy._load_balancer.image_host import has_selectable_account_for_image_host
 from app.modules.proxy._service.observability import record_http_bridge_routing
 from app.modules.proxy._service.support import (
@@ -1916,6 +1917,17 @@ async def v1_responses_websocket(
         synthesized_turn_state=turn_state if not turn_state_header_present else None,
         capability_header_values=capability_header_values,
     )
+
+
+@router.get("/turn-reset", include_in_schema=False)
+@router.get("/turn-reset/", include_in_schema=False)
+async def read_turn_reset(request: Request, api_key: ApiKeyData | None = Security(validate_proxy_api_key)) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if api_key is not None and not await _hide_upstream_quota_for_api_key_clients(api_key):
+        deadline = turn_reset.read(api_key.id, request.headers)
+        if deadline is not None:
+            return JSONResponse({"resets_at": deadline}, headers=headers)
+    return Response(status_code=204, headers=headers)
 
 
 @router.get("/models", response_model=CodexModelsResponse)
@@ -7077,6 +7089,11 @@ async def _stream_responses(
     # Startup reset hints are per response. Never update shared quota snapshots.
     rate_limit_headers = dict(rate_limit_headers)
     effective_headers = forwarded_headers or request.headers
+    reset_client = request.headers.get(turn_reset.CLIENT_HEADER)
+    if reset_client is not None:
+        effective_headers = {
+            name: value for name, value in effective_headers.items() if name.lower() != turn_reset.CLIENT_HEADER
+        }
     preserve_native_failure_lifecycle = not enforce_openai_sdk_contract and _is_native_codex_request(effective_headers)
     bridge_active = await _http_bridge_active_for_request(
         payload,
@@ -7254,6 +7271,16 @@ async def _stream_responses(
         and not forwarded_request
         and (native_codex_heartbeat or (isinstance(metadata, dict) and "x-codex-turn-metadata" in metadata))
     )
+    receipt = None
+    if (
+        reset_client
+        and codex_stream
+        and api_key is not None
+        and include_rate_limit_headers
+        and isinstance(metadata, dict)
+        and not await _hide_upstream_quota_for_api_key_clients(api_key)
+    ):
+        receipt = turn_reset.subscribe(api_key.id, reset_client, metadata, clock=turn_clock)
     probed_source = build_response_stream()
     startup_handoff_tasks: list[asyncio.Task[str]] = []
     capacity_wait_token = _bind_propagated_capacity_startup_wait(capacity_wait_event)
@@ -7284,6 +7311,7 @@ async def _stream_responses(
                 codex_reset_headers=(
                     rate_limit_headers
                     if codex_stream
+                    and receipt is None
                     and include_rate_limit_headers
                     and (rate_limit_headers or not await _hide_upstream_quota_for_api_key_clients(api_key))
                     else None
@@ -7374,6 +7402,7 @@ async def _stream_responses(
         allow_confirmed_transport_give_up=not forwarded_request or framed_owner_relay,
         clock=turn_clock,
         codex_stream=codex_stream,
+        reset_receipt=receipt,
     )
     service_stream = stream
     use_codex_keepalive = native_codex_heartbeat or not enforce_openai_sdk_contract
@@ -9866,7 +9895,11 @@ def _merge_collected_output_items(
 
 
 def _codex_committed_usage_failure(
-    payload: dict[str, JsonValue], *, response_id: str | None, clock: Clock
+    payload: dict[str, JsonValue],
+    *,
+    response_id: str | None,
+    clock: Clock,
+    reset_receipt: turn_reset.TurnReset | None = None,
 ) -> dict[str, JsonValue]:
     """Codex retries rate_limit_exceeded on SSE, even after response.created.
     Its terminal quota code prevents a second dispatch of accepted work.
@@ -9881,6 +9914,10 @@ def _codex_committed_usage_failure(
     refusal = UsageRefusal.from_openai(error, now=clock.time())
     if refusal is None:
         return payload
+    if reset_receipt is not None and refusal.resets_at is not None and response_id is not None:
+        terminal_id = _response_id_from_event_payload(payload)
+        if terminal_id is None or terminal_id == response_id:
+            reset_receipt.record(refusal.resets_at)
     failure = response_failed_event(
         "insufficient_quota",
         "Usage limit reached.",
@@ -9903,6 +9940,7 @@ async def _normalize_public_responses_stream(
     allow_confirmed_transport_give_up: bool = True,
     clock: Clock = REAL_CLOCK,
     codex_stream: bool = False,
+    reset_receipt: turn_reset.TurnReset | None = None,
 ) -> AsyncGenerator[str, None]:
     """Normalize upstream SSE for public-contract and native Codex clients.
 
@@ -10069,6 +10107,7 @@ async def _normalize_public_responses_stream(
             if codex_stream and raw_event_type in ("response.failed", "error"):
                 payload = _codex_committed_usage_failure(
                     payload,
+                    reset_receipt=reset_receipt if native_response_id else None,
                     response_id=native_response_id or _response_id_from_event_payload(payload),
                     clock=clock,
                 )

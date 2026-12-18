@@ -817,6 +817,10 @@ Codex reads the reset window from HTTP headers. The [lab](../../../docs/continui
 
 When two different accounts refuse an unaccepted first turn, preserve both health penalties individually. The HTTP client needs the earliest reset across the pool. The provisional session can be released only if the durable fence and absence of continuity evidence still hold. The separate session workload checks that a later attempt reaches the first recovered account.
 
+### Turn-specific Codex reset reads
+
+The native HTTP launcher uses a scoped read and the existing T3 reset-message parser. Codex's custom provider spend interface cannot represent a subscription reset without inventing billing data. The [client guide](../../../docs/continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) describes activation, scope and failure behavior. See [handoff decisions](../../../docs/continuity-decisions.md) for replay boundaries and the proposed search controls.
+
 ## Missing web context on full resends
 
 A hosted search action records what was asked. The retrieved page may be absent. Native verified resends preserve validated actions. Codex also permits a completed web item with no action field. Only the empty marker and validated bookkeeping may be omitted on this path. The generic projection already strips completed hosted searches and now checks their shape first. Unknown fields, encrypted search data, malformed actions and ownership references stay ineligible.
