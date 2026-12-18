@@ -244,11 +244,7 @@ def pool_usage_exhaustion(
         for state in states
         if not state.ignore_standard_quota
         and state.account_id not in ignored_account_ids
-        and state.status
-        not in (
-            AccountStatus.PAUSED,
-            AccountStatus.DEACTIVATED,
-        )
+        and _credential_eligible(state, current)
     ]
     if not eligible or any(not _usage_exhausted(state) for state in eligible):
         return None
@@ -489,6 +485,13 @@ def _known_expired_reauth(state: AccountState, current: float) -> bool:
     )
 
 
+def _credential_eligible(state: AccountState, current: float) -> bool:
+    """A disabled or unusable credential cannot supply capacity or disprove pool exhaustion."""
+    return (
+        not state.blocks_routing and state.status != AccountStatus.PAUSED and not _known_expired_reauth(state, current)
+    )
+
+
 def filter_opportunistic_candidates(
     available: list[AccountState],
     current: float,
@@ -517,9 +520,7 @@ def partition_admissible_states(
             or bypass_quota_exceeded
             or (bypass_account_ids is not None and state.account_id in bypass_account_ids)
         )
-        if state.blocks_routing or state.status == AccountStatus.PAUSED:
-            continue
-        if _known_expired_reauth(state, current):
+        if not _credential_eligible(state, current):
             continue
         if state.status == AccountStatus.RATE_LIMITED:
             if state.reset_at and current >= state.reset_at:

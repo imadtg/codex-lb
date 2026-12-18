@@ -722,6 +722,31 @@ def test_select_account_fails_over_when_one_account_remains_usable():
     assert result.error_message is None
 
 
+@pytest.mark.parametrize("expires", [-1, 0, 1, None])
+@pytest.mark.parametrize("blocked", [False, True])
+def test_quota_considers_exactly_the_credentials_that_can_route(expires, blocked):
+    now = 1_700_000_000
+    warning = AccountState(
+        "warning",
+        AccountStatus.REAUTH_REQUIRED,
+        deactivation_reason="Authentication token revoked - re-login required" if blocked else None,
+        access_token_expires_at=None if expires is None else now + expires,
+    )
+    assert select_account([warning], now=now).error_code is None
+    pool = [
+        AccountState(
+            str(delay), AccountStatus.RATE_LIMITED, used_percent=100, reset_at=now + delay, primary_reset_at=now + delay
+        )
+        for delay in (7200, 3600)
+    ]
+    result = select_account([warning, *pool], now=now)
+    if blocked or (expires is not None and expires <= 0):
+        assert result.account is None and result.error_code == "usage_limit_reached"
+        assert result.resets_at == now + 3600
+    else:
+        assert result.account is warning and result.error_code is None
+
+
 def test_select_account_reports_secondary_usage_exhaustion_reset():
     now = 1_700_000_000.0
     states = [

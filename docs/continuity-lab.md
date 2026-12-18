@@ -55,3 +55,7 @@ Codex 0.178.0 uses the HTTP rate-limit headers for the reset window. In isolated
 For native streams allowed to expose quota, the proxy briefly checks for a confirmed subscription failure after creation. It waits at most 400 ms or the shorter configured startup probe interval. The first text delta limits the remaining wait to 100 ms. A second delta or another substantive event stops the check. It reads at most eight blocks including creation and stops requesting more once the prefix reaches 16,384 characters. It forwards all events in order. This can delay the first visible event. Once HTTP headers are sent, later failures still reach the stream but T3 may lack a reset action.
 
 When a search action has an unknown reference and its owner refuses the request for quota, the native bridge returns HTTP 502 with `previous_response_owner_unavailable`. It cannot safely send that history to another account. A verified search history can still move to a spare.
+
+### Retrying with an image after quota exhaustion
+
+A screenshot can move a follow-up from the bridge to direct HTTP. When all usable accounts have confirmed exhausted windows, the next request should receive a usage-limit response with the earliest authoritative reset. Accounts with expired or revoked credentials no longer hide that result. A warning that leaves a usable access token still participates in routing. The real-client test `turn-reset-retry` covers a late stream failure followed by an image attachment after usage refresh.

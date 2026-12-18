@@ -816,3 +816,7 @@ are measured independently because they reach different client paths.
 Codex reads the reset window from HTTP headers. The [lab](../../../docs/continuity-lab.md) documents the bounded prefix, the limits of late failures and how to verify T3 behavior. A known refusal by a required owner is distinguishable from an interrupted network connection.
 
 When two different accounts refuse an unaccepted first turn, preserve both health penalties individually. The HTTP client needs the earliest reset across the pool. The provisional session can be released only if the durable fence and absence of continuity evidence still hold. The separate session workload checks that a later attempt reaches the first recovered account.
+
+## Exhaustion on a subsequent request
+
+A new selection may include accounts with expired credentials alongside accounts at their usage limit. Use the same credential check for admission and quota classification. This keeps the reset available even when a screenshot moves the retry from the bridge to the HTTP path. A usable access token with a refresh warning still counts.

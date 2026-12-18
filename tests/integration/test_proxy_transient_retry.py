@@ -2913,8 +2913,9 @@ async def test_compact_sticky_503_unknown_code_excludes_failing_account_on_failo
 
 @pytest.mark.asyncio
 @pytest.mark.usage_refresh_request_path
+@pytest.mark.parametrize("mixed_pool", [False, True], ids=["single", "blocked_credentials"])
 async def test_stream_usage_limit_requests_immediate_refresh_so_pool_reports_exhaustion(
-    async_client, app_instance, monkeypatch
+    async_client, app_instance, monkeypatch, mixed_pool
 ):
     """A streamed usage_limit_reached marks the account rate limited *and* writes the >= 100 %
     usage row seconds later without a scheduler tick, so the next selection reports the
@@ -2934,6 +2935,15 @@ async def test_stream_usage_limit_requests_immediate_refresh_so_pool_reports_exh
     selection_cache.invalidate()
     raw_account_id = "acc_usage_limit_refresh"
     account_id = await _import_account(async_client, raw_account_id, "usage-limit-refresh@example.com")
+    if mixed_pool:
+        revoked = await _import_account(async_client, "revoked", "revoked@example.com")
+        async with SessionLocal() as session:
+            account = await session.get(Account, revoked)
+            assert account is not None
+            account.status = AccountStatus.REAUTH_REQUIRED
+            account.deactivation_reason = "Authentication token revoked - re-login required"
+            await session.commit()
+        selection_cache.invalidate()
     reset_at = int(time.time()) + 1800
 
     async def fake_stream(payload, headers, access_token, account_id, base_url=None, raise_for_status=False):
@@ -3017,8 +3027,15 @@ async def test_stream_usage_limit_requests_immediate_refresh_so_pool_reports_exh
         # With the >= 100 % row written and the stale selection dropped, the pool is
         # usage-proven exhausted on the very next selection and surfaces the structured
         # failure with the row's reset time -- without waiting out the cache TTL.
-        second = await async_client.post("/backend-api/codex/responses", json=payload)
-        assert second.status_code == 429
+        headers = {}
+        if mixed_pool:
+            # A screenshot on the retry chooses the image-capable HTTP path.
+            payload["input"] = [
+                {"role": "user", "content": [{"type": "input_image", "image_url": "data:image/png;base64,AA=="}]}
+            ]
+            headers = {"session-id": "mixed-retry", "user-agent": "codex_cli_rs/0.178.0", "originator": "codex_cli_rs"}
+        second = await async_client.post("/backend-api/codex/responses", json=payload, headers=headers)
+        assert second.status_code == 429, second.text[:320]
         error = second.json()["error"]
         assert error["code"] == "usage_limit_reached"
         assert error["type"] == "usage_limit_reached"
