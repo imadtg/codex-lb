@@ -817,6 +817,12 @@ Codex reads the reset window from HTTP headers. The [lab](../../../docs/continui
 
 When two different accounts refuse an unaccepted first turn, preserve both health penalties individually. The HTTP client needs the earliest reset across the pool. The provisional session can be released only if the durable fence and absence of continuity evidence still hold. The separate session workload checks that a later attempt reaches the first recovered account.
 
+## Missing web context on full resends
+
+A hosted search action records what was asked. The retrieved page may be absent. Native verified resends preserve validated actions. Codex also permits a completed web item with no action field. Only the empty marker and validated bookkeeping may be omitted on this path. The generic projection already strips completed hosted searches and now checks their shape first. Unknown fields, encrypted search data, malformed actions and ownership references stay ineligible.
+
+The [paired experiment](../../../docs/continuity-lab.md#does-a-reminder-help) found no accuracy gain from prompting the receiving model. Omission introduces no new instructions.
+
 ## Exhaustion on a subsequent request
 
 A new selection may include accounts with expired credentials alongside accounts at their usage limit. Use the same credential check for admission and quota classification. This keeps the reset available even when a screenshot moves the retry from the bridge to the HTTP path. A usable access token with a refresh warning still counts.

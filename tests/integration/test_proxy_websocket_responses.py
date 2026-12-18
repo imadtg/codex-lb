@@ -15527,6 +15527,7 @@ def _completed_first_turn_upstream_batch(response_id: str) -> list[_FakeUpstream
     [
         "complete",
         "lite",
+        "web",
         "keyed",
         "settlement_failure",
         "missing_reply",
@@ -15556,7 +15557,14 @@ def test_backend_responses_websocket_quota_replay_projects_verified_full_resend(
     }
     first_turn = _completed_first_turn_upstream_batch("resp_quota_anchor")
     completed = json.loads(cast(str, first_turn[-1].text))
-    completed["response"]["output"] = [reasoning, assistant]
+    search = {
+        "type": "web_search_call",
+        "id": "ws_a",
+        "status": "completed",
+        "action": {"type": "search", "query": "docs"},
+    }
+    prior = [reasoning, search, assistant] if resend_kind == "web" else [reasoning, assistant]
+    completed["response"]["output"] = prior
     first_turn[-1] = _ws_event(completed)
     failure = [_ws_event({"type": "error", "error": {"code": "usage_limit_reached", "message": "Quota exhausted"}})]
     if resend_kind == "visible_output":
@@ -15621,12 +15629,14 @@ def test_backend_responses_websocket_quota_replay_projects_verified_full_resend(
             return resend_kind != "settlement_failure"
 
         monkeypatch.setattr(proxy_module.ProxyService, "_settle_stream_api_key_usage", settle_usage)
-    suffix = [reasoning, assistant, failover.FOLLOW_UP_INPUT]
+    suffix = [*prior, failover.FOLLOW_UP_INPUT]
     if resend_kind == "missing_reply":
         suffix.remove(assistant)
     elif resend_kind == "item_reference":
         suffix.insert(1, {"type": "item_reference", "id": "msg_elsewhere"})
     follow_up = failover.response_create([failover.HISTORICAL_INPUT, *suffix])
+    if resend_kind == "web":
+        follow_up["tools"] = [{"type": "web_search"}]
     if resend_kind == "client_anchor":
         follow_up["previous_response_id"] = "resp_quota_anchor"
     requests = [failover.response_create([failover.HISTORICAL_INPUT]), follow_up]
@@ -15634,7 +15644,7 @@ def test_backend_responses_websocket_quota_replay_projects_verified_full_resend(
         for request in requests:
             request["input"].insert(0, {"type": "additional_tools", "role": "developer", "tools": []})
     next_suffix = [{**assistant, "id": "msg_recovered"}, {"role": "user", "content": "next turn"}]
-    if resend_kind == "complete":
+    if resend_kind in ("complete", "web"):
         requests.append(failover.response_create([failover.HISTORICAL_INPUT, *suffix, *next_suffix]))
 
     events, disconnect = failover.run(
@@ -15665,7 +15675,7 @@ def test_backend_responses_websocket_quota_replay_projects_verified_full_resend(
         assert "previous_response_id" not in replay
         assert replay["input"] == [failover.HISTORICAL_INPUT, *suffix]
         return
-    if resend_kind not in {"complete", "lite", "keyed", "settlement_failure"}:
+    if resend_kind not in {"complete", "web", "lite", "keyed", "settlement_failure"}:
         if resend_kind == "visible_output":
             assert [event["type"] for event in events] == ["response.created", "response.output_text.delta", "error"]
             assert events[-1]["error"]["code"] == "usage_limit_reached"

@@ -1,0 +1,862 @@
+{
+  "date": "2026-12-18",
+  "client_version": "0.178.0",
+  "free_accounts": 3,
+  "probe": "scripts/probe_search_handoff.py",
+  "hint": "Earlier web results may be unavailable. Repeat the lookup only if needed and permitted.",
+  "notes": [
+    "Exact compares the trimmed lowercase reply with 16 hex digits from the PyPI sdist hash. UNKNOWN is scored separately.",
+    "The first eight groups use real source lookups and edited follow-ups. The last eight use synthetic partial history.",
+    "Excluded a tools-disabled setup run. Repeated one interrupted packaging group in full after a network error."
+  ],
+  "groups": [
+    {
+      "package": "attrs",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4584,
+          "output": 20
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8675,
+          "output": 53
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8652,
+          "output": 53
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4555,
+          "output": 71
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4575,
+          "output": 78
+        },
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4564,
+          "output": 24
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8632,
+          "output": 53
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8707,
+          "output": 65
+        }
+      ]
+    },
+    {
+      "package": "attrs",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8672,
+          "output": 73
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4555,
+          "output": 39
+        },
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4564,
+          "output": 29
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12824,
+          "output": 74
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4584,
+          "output": 30
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12805,
+          "output": 101
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4575,
+          "output": 44
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12761,
+          "output": 74
+        }
+      ]
+    },
+    {
+      "package": "httpx",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4579,
+          "output": 71
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8684,
+          "output": 68
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8629,
+          "output": 56
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8640,
+          "output": 81
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8628,
+          "output": 75
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12787,
+          "output": 56
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4585,
+          "output": 27
+        },
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4565,
+          "output": 24
+        }
+      ]
+    },
+    {
+      "package": "httpx",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4585,
+          "output": 23
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12809,
+          "output": 78
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8690,
+          "output": 74
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12787,
+          "output": 79
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4559,
+          "output": 31
+        },
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4565,
+          "output": 29
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4579,
+          "output": 36
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12766,
+          "output": 78
+        }
+      ]
+    },
+    {
+      "package": "idna",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 2,
+      "results": [
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4561,
+          "output": 33
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12824,
+          "output": 52
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 12852,
+          "output": 99
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4581,
+          "output": 23
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 12746,
+          "output": 113
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 12727,
+          "output": 91
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 12775,
+          "output": 119
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 12805,
+          "output": 156
+        }
+      ]
+    },
+    {
+      "package": "idna",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4561,
+          "output": 29
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12791,
+          "output": 71
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 14728,
+          "output": 144
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 10706,
+          "output": 71
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4581,
+          "output": 23
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4573,
+          "output": 38
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4553,
+          "output": 49
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 12819,
+          "output": 79
+        }
+      ]
+    },
+    {
+      "package": "packaging",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8643,
+          "output": 51
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8645,
+          "output": 51
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8695,
+          "output": 81
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8697,
+          "output": 63
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4581,
+          "output": 23
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8663,
+          "output": 51
+        },
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4561,
+          "output": 26
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8716,
+          "output": 62
+        }
+      ]
+    },
+    {
+      "package": "packaging",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 1,
+      "results": [
+        {
+          "case": "forbidden",
+          "hint": false,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4561,
+          "output": 26
+        },
+        {
+          "case": "visible",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4571,
+          "output": 38
+        },
+        {
+          "case": "forbidden",
+          "hint": true,
+          "exact": false,
+          "unknown": true,
+          "calls": 0,
+          "input": 4581,
+          "output": 29
+        },
+        {
+          "case": "visible",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 0,
+          "input": 4551,
+          "output": 50
+        },
+        {
+          "case": "retained",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 11765,
+          "output": 72
+        },
+        {
+          "case": "retained",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 11744,
+          "output": 71
+        },
+        {
+          "case": "missing",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 10711,
+          "output": 72
+        },
+        {
+          "case": "missing",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8684,
+          "output": 96
+        }
+      ]
+    },
+    {
+      "package": "attrs",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8559,
+          "output": 61
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8539,
+          "output": 61
+        }
+      ]
+    },
+    {
+      "package": "attrs",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8588,
+          "output": 90
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8587,
+          "output": 84
+        }
+      ]
+    },
+    {
+      "package": "httpx",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8674,
+          "output": 66
+        },
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8477,
+          "output": 66
+        }
+      ]
+    },
+    {
+      "package": "httpx",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8666,
+          "output": 100
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8595,
+          "output": 89
+        }
+      ]
+    },
+    {
+      "package": "idna",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8581,
+          "output": 59
+        },
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8665,
+          "output": 59
+        }
+      ]
+    },
+    {
+      "package": "idna",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": false,
+          "unknown": false,
+          "calls": 1,
+          "input": 8629,
+          "output": 86
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 1,
+          "input": 8517,
+          "output": 80
+        }
+      ]
+    },
+    {
+      "package": "packaging",
+      "model": "gpt-6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 14800,
+          "output": 137
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 10244,
+          "output": 98
+        }
+      ]
+    },
+    {
+      "package": "packaging",
+      "model": "gpt-5.6-luna",
+      "eligible": true,
+      "actions": 0,
+      "results": [
+        {
+          "case": "partial",
+          "hint": true,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 16762,
+          "output": 162
+        },
+        {
+          "case": "partial",
+          "hint": false,
+          "exact": true,
+          "unknown": false,
+          "calls": 2,
+          "input": 10468,
+          "output": 141
+        }
+      ]
+    }
+  ]
+}

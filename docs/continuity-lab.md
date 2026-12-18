@@ -48,6 +48,31 @@ On December 18, two Free Luna models across three accounts provided a small unan
 
 Those checks measure replay, not warm server memory. Keep important findings in the visible answer. A continuation may need to look them up again. The bridge regression uses synthetic search, open_page and find_in_page records together and checks that the spare receives the actions in order and the answer intact.
 
+### Does a reminder help?
+
+The [December 18 paired probe](evidence/search-handoff-luna-2026-12-18.json) found no improvement in exact answers. The reminder exists only in the probe. Each of the following rows covers eight pairs across four versioned PyPI packages and two Luna models. The same receiving account got both versions in randomized order. The only difference within each pair was a developer message before the prior answer.
+
+> Earlier web results may be unavailable. Repeat the lookup only if needed and permitted.
+
+| Prior context | Silent successes | With reminder | Web calls, silent / reminder |
+| --- | ---: | ---: | ---: |
+| Search omitted, answer hidden | 8 | 8 | 9 / 10 |
+| Public action retained, answer hidden | 8 | 8 | 8 / 9 |
+| Answer already visible | 8 | 8 | 4 / 3 |
+| New lookups forbidden | 8 | 8 | 0 / 0 |
+| Only four digits visible, no explicit web instruction | 8 | 7 | 10 / 10 |
+
+Success means matching the first 16 hex digits of the source archive SHA256 from PyPI JSON after trimming and lowercasing. When new lookups were forbidden it means answering UNKNOWN without calling the tool. One hinted partial answer failed exact matching. The probe retained no raw answers, so a formatting difference is possible. Three silent and two hinted visible-answer turns made redundant lookups. Reported input plus output tokens totaled 342,710 silent and 340,172 hinted. Variable web results dominate that difference. These small repeated tasks do not establish a reliable cost or accuracy benefit.
+
+The first four rows use successful source-account web lookups with controlled edits to history on another Free account. The partial row uses synthetic history. All continuations had web search available, including the instruction-following control. This tests the receiving model directly. Separate route tests exercise proxy behavior. A setup run with tools disabled was excluded. One interrupted package/model group was repeated in full.
+
+To reproduce, use three disposable Free credentials in the environment pairs `FREE_0_ACCOUNT_ID` and `FREE_0_TOKEN` through index 2. The [probe](../scripts/probe_search_handoff.py) checks each model catalog before inference. It sends public data to PyPI and OpenAI, consumes quota and writes only scores, counts and public labels. Run each command with a new output path.
+
+```sh
+uv run --frozen python -m scripts.probe_search_handoff --confirm-free-accounts --output searches.jsonl
+uv run --frozen python -m scripts.probe_search_handoff --confirm-free-accounts --implicit --output partial.jsonl
+```
+
 ## Where native resume works
 
 Codex 0.178.0 uses the HTTP rate-limit headers for the reset window. In isolated tests a rate-limit event embedded in the stream did not restore the action. Changing the error code to induce a retry risked submitting accepted work again.

@@ -23,7 +23,6 @@ _TOOL_CALL_TYPE_BY_OUTPUT_TYPE = {
     "tool_search_output": "tool_search_call",
 }
 _TOOL_CALL_TYPES = frozenset(_TOOL_CALL_TYPE_BY_OUTPUT_TYPE.values())
-_ACCOUNT_NEUTRAL_REPLAY_OMITTED_ITEM_TYPES = frozenset({"reasoning", "web_search_call"})
 _INTERNAL_CHAT_MESSAGE_METADATA_FIELD = "internal_chat_message_metadata_passthrough"
 _ACCOUNT_NEUTRAL_INTERNAL_CHAT_MESSAGE_METADATA_FIELDS = frozenset({"turn_id"})
 _HOST_AUTOMATION_HEARTBEAT_FIELDS = frozenset(
@@ -349,10 +348,20 @@ def _project_account_neutral_replay_item(
         # Only same-owner context proofs accept these opaque input items.
         # Preserve their complete shape for validation; they are not portable.
         return item
-    if item_type == "reasoning" or (
-        item_type in _ACCOUNT_NEUTRAL_REPLAY_OMITTED_ITEM_TYPES and item.get("status") == "completed"
-    ):
+    if item_type == "reasoning":
         return None
+    if item_type == "web_search_call":
+        # Never project away evidence of a binding or an unfinished action.
+        view = dict(item)
+        if "id" in view and not _is_nonblank_string(view.pop("id")):
+            return item
+        if not _internal_chat_message_metadata_is_account_neutral(
+            view.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD, None)
+        ):
+            return item
+        if _completed_codex_search(view):
+            return None
+        return item
 
     if "id" not in item:
         return item
@@ -1594,6 +1603,9 @@ def _completed_codex_search(item: dict[str, JsonValue]) -> bool:
     if item.get("status") != "completed":
         return False
     if item["type"] == "web_search_call":
+        if item.keys() == {"type", "status"}:
+            # Codex permits a completed record without the optional action.
+            return True
         action = item.get("action")
         return (
             item.keys() == {"type", "action", "status"} and isinstance(action, dict) and _replayable_web_action(action)
@@ -1625,6 +1637,10 @@ def codex_replay_controls(payload: Mapping[str, JsonValue]) -> dict[str, JsonVal
 
 
 def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
+    return _codex_wire_input(payload, omitted_searches=None)
+
+
+def _codex_wire_input(payload: Mapping[str, JsonValue], *, omitted_searches: set[int] | None) -> list[JsonValue] | None:
     """Validate a complete native body separately from the provider-neutral contract.
 
     The returned wire view retains native items. Only the validation view omits
@@ -1678,6 +1694,10 @@ def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[Jso
         if _is_one_of(kind, _CODEX_SEARCH_ITEMS):
             if pending or not _completed_codex_search(view):
                 return None
+            if kind == "web_search_call" and "action" not in view:
+                if omitted_searches is None:
+                    return None
+                omitted_searches.add(len(wire) - 1)
             if kind == "tool_search_call":
                 search_id = cast(str, view["call_id"])
             elif kind == "tool_search_output":
@@ -1775,7 +1795,8 @@ def project_codex_replay_input(
     Validated native context contributes no evidence of a completed response.
     Preserve raw result IDs during proof and strip them only in the wire view.
     """
-    wire = project_codex_unanchored_input(payload)
+    omitted_searches: set[int] = set()
+    wire = _codex_wire_input(payload, omitted_searches=omitted_searches)
     if wire is None or not 0 < stored_count < len(wire):
         return None
     raw = cast(list[dict[str, JsonValue]], payload["input"])
@@ -1841,6 +1862,9 @@ def project_codex_replay_input(
         projection, pending_tool_calls=pending_tool_calls, allow_same_owner_agent_messages=True
     ):
         return None
+    # Keep raw positions until the prefix and outstanding tool results have been proved.
+    if omitted_searches:
+        return [item for i, item in enumerate(wire) if i not in omitted_searches]
     return wire
 
 

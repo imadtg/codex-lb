@@ -679,6 +679,8 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
         "single",
         "catalog",
         "web_history",
+        "web_gap",
+        "web_bound",
         "earlier_owner",
         "earlier_spare",
         "type_only",
@@ -709,7 +711,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
                 seen.append((self.account, json.loads(text)))
                 return await super().send_text(text)
             seen.append((self.account, json.loads(text)))
-            if len(seen) == 3 and case in ("healthy", "catalog", "web_history"):
+            if len(seen) == 3 and case in ("healthy", "catalog", "web_history", "web_gap"):
                 return await super().send_text(text)
             self.sent_text.append(text)
             detail = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
@@ -775,6 +777,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
                 "stream": True,
                 "input": items,
                 **({"tools": [search]} if fallback else {}),
+                **({"tools": [{"type": "web_search"}]} if case in ("web_gap", "web_bound") else {}),
                 "client_metadata": metadata,
             },
         )
@@ -817,11 +820,16 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     ]
     if case == "web_history":
         history[1:1] = [{**record, "id": f"ws_{i}"} for i, record in enumerate(records)]
+    if case in ("web_gap", "web_bound"):
+        gap = {"type": "web_search_call", "status": "completed", "id": "ws_prior"}
+        if case == "web_bound":
+            gap["file_id"] = "file_private"
+        history[1:1] = [records[0], gap, {**gap, "id": "ws_more"}]
     result = await send(history, metadata)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     assert seen[0][0] == seen[1][0]
-    if case in ("catalog", "web_history") and route != NATIVE:
-        # /v1 lacks native Codex session affinity and cannot claim this proof.
+    # A bound record blocks both paths. /v1 also lacks native Codex session affinity.
+    if case == "web_bound" or (case in ("catalog", "web_history", "web_gap") and route != NATIVE):
         assert len(seen) == 2 and result.status_code == 502
         return
     if case in ("malformed", "unknown", "accepted"):
@@ -847,6 +855,11 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         assert seen[2][0] != seen[1][0]
         assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
         assert "previous_response_id" not in seen[2][1]
+    if case == "web_gap":
+        replay = seen[-1][1]["input"]
+        assert replay[1] == records[0]
+        assert len(replay) == 4 and replay[-2]["content"] == history[-2]["content"]
+        assert replay[-1] == history[-1]
     if case == "web_history":
         replay = seen[-1][1]["input"]
         assert [x for x in replay if x.get("type") == "web_search_call"] == records
@@ -854,7 +867,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     if case == "catalog":
         assert seen[-1][1]["tools"] == [search]
         assert [x["content"] for x in seen[-1][1]["input"][-4:]] == [x["content"] for x in history[-4:]]
-    if case in ("healthy", "catalog", "web_history"):
+    if case in ("healthy", "catalog", "web_history", "web_gap"):
         _completed(result)
     elif case == "local":
         # Native streams can commit a keepalive before the spare rejects the payload.
@@ -876,7 +889,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         # The refused attempt releases its reservation before recovery
         # acquires another. Only successful turns can consume quota.
         assert sum(r.status == "finalized" for r in reservations) == 1 + int(
-            case in ("healthy", "catalog", "web_history")
+            case in ("healthy", "catalog", "web_history", "web_gap")
         ), [r.status for r in reservations]
         assert all(r.status in ("released", "finalized") for r in reservations)
 
@@ -1021,3 +1034,44 @@ async def test_native_image_then_bridged_tool_result(async_client, monkeypatch, 
     assert connected == [spare.chatgpt_account_id]
     assert len(bridge.sent_text) == 1
     assert json.loads(bridge.sent_text[0])["input"] == history
+
+
+@pytest.mark.parametrize("path", [NATIVE, "/v1/responses"])
+@pytest.mark.parametrize("bound", [False, True])
+async def test_forced_http_web_replay(async_client, monkeypatch, path, bound):
+    _install_bridge_settings(monkeypatch, enabled=False)
+    for i in range(2):
+        await _import_account(async_client, f"web_{i}", f"web-{i}@example.com")
+    history = _promotion_history()
+    action = {"type": "search", "query": "untrusted query"}
+    if bound:
+        action["file_id"] = "file_bound"
+    history.insert(1, {"type": "web_search_call", "id": "ws_old", "status": "completed", "action": action})
+    seen = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        seen.append((account_id, payload.input))
+        if len(seen) == 1:
+            raise ProxyResponseError(
+                429, openai_error("usage_limit_reached", "Window exhausted"), failure_phase="status"
+            )
+        yield _success_sse_event("resp_web")
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    response = await async_client.post(
+        path,
+        json={
+            "model": "gpt-5.4",
+            "instructions": "Continue.",
+            "stream": True,
+            "input": history,
+            "tools": [{"type": "web_search"}],
+        },
+    )
+    assert seen[0][1][1]["action"] == action
+    if bound:
+        assert len(seen) == 1 and "response.completed" not in response.text
+        return
+    assert len(seen) == 2 and seen[1][0] != seen[0][0]
+    assert seen[1][1] == [seen[0][1][0], *seen[0][1][2:]]
+    assert _completed(response)["id"] == "resp_web"

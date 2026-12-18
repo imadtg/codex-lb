@@ -96,7 +96,16 @@ def _request(
         str(item["text"]) for item in objects if item.get("type") == "output_text" and isinstance(item.get("text"), str)
     ]
     codes = sorted({str(item["code"]) for item in objects if isinstance(item.get("code"), str)})
+    usage = next(
+        (
+            event["response"].get("usage")
+            for event in events
+            if event.get("type") == "response.completed" and isinstance(event.get("response"), dict)
+        ),
+        None,
+    )
     return {
+        "usage": usage,
         "http_status": status,
         "terminal": terminal.get("type") if terminal else None,
         "output": output,

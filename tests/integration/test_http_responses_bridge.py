@@ -12838,6 +12838,7 @@ async def test_backend_responses_projects_retained_encrypted_reasoning_before_re
             "model": "gpt-5.1",
             "instructions": "Return exactly OK.",
             "input": full_resend,
+            "tools": [{"type": "web_search"}],
             "prompt_cache_key": "backend-http-bridge-encrypted-replay",
             "previous_response_id": first_response["id"],
             "stream": True,
@@ -12852,6 +12853,7 @@ async def test_backend_responses_projects_retained_encrypted_reasoning_before_re
     assert "previous_response_id" not in replay_payload
     assert all(item.get("type") not in {"reasoning", "web_search_call"} for item in replay_payload["input"])
     assert all("id" not in item for item in replay_payload["input"])
+    assert [item["role"] for item in replay_payload["input"]] == ["user", "assistant", "user"]
     assert "encrypted_content" not in alternate_upstream.sent_text[0]
     assert degraded_reasons == []
 
