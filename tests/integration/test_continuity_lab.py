@@ -1,5 +1,6 @@
 """The same scripted provider used by the standalone HTTP driver, at the real bridge boundary."""
 
+import asyncio
 import json
 import time
 
@@ -22,11 +23,16 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.parametrize("case", [*CASES, *range(5)])
 async def test_conversation(async_client, app_instance, monkeypatch, case):
+    provider = Provider(int(time.time()) + 3600)
+    send = await make_bridge(async_client, app_instance, monkeypatch, provider)
+    await play(generate(case, 6) if isinstance(case, int) else CASES[case], provider, send)
+
+
+async def make_bridge(async_client, app_instance, monkeypatch, provider):
     _install_bridge_settings(monkeypatch, enabled=True)
     for account in ["lab-a", "lab-b"]:
         await _import_account(async_client, account, account + "@example.com")
     key = await _key(async_client, "lab")
-    provider = Provider(int(time.time()) + 3600)
 
     class Socket(_FakeBridgeUpstreamWebSocket):
         account: str
@@ -37,6 +43,12 @@ async def test_conversation(async_client, app_instance, monkeypatch, case):
             _, events = provider.attempt(self.account, body, body.get("client_metadata", {}).get(MARKER) == "true")
             for event in events:
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(event)))
+
+        async def receive(self):
+            frame = await super().receive()
+            if provider.step == "late" and frame.text and json.loads(frame.text)["type"] == "response.failed":
+                await asyncio.sleep(0.15)
+            return frame
 
     async def fresh(self, target, **kwargs):
         return target
@@ -63,6 +75,7 @@ async def test_conversation(async_client, app_instance, monkeypatch, case):
             },
         )
         assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+        provider.reset_header = r.headers.get("x-codex-primary-reset-at")
         return decode(r.status_code, r.text)
 
-    await play(generate(case, 6) if isinstance(case, int) else CASES[case], provider, send)
+    return send

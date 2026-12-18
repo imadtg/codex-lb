@@ -802,3 +802,11 @@ Codex can temporarily fall back to standard tools and prepend a fresh copy of th
 ### Native resume context
 
 A catalog fallback can insert environment updates between the final answer and the next user. For evidence and reproducible synthetic checks see [the continuity lab](../../../docs/continuity-lab.md).
+
+## Offline continuity benchmark
+
+The [benchmark](../../../docs/continuity-benchmark.md) applies one fixed
+conversation workload and separately generated sequences to disposable
+proxies. A correct stop after a provider accepts a turn is a separate
+outcome from an automatic continuation. Header timing and terminal content
+are measured independently because they reach different client paths.

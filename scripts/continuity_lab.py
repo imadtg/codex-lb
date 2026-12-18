@@ -11,6 +11,7 @@ import random
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -56,6 +57,7 @@ class Provider:
     step: str = ""
     owner: str | None = None
     attempts: list[tuple[str, Body, bool]] = field(default_factory=list)
+    reset_header: str | None = None
     serial: int = 0
     expired: set[str] = field(default_factory=set)
 
@@ -85,16 +87,16 @@ class Provider:
                     },
                 }
             ]
-        if self.step in ("quota", "fallback") and account == self.owner:
+        if self.step in ("quota", "fallback", "bound") and account == self.owner:
             self.expired.add(account)
-        if self.step == "exhausted" or account in self.expired or self.step in ("accepted", "visible"):
+        if self.step == "exhausted" or account in self.expired or self.step in ("accepted", "visible", "late"):
             error = {
                 "code": "usage_limit_reached",
                 "type": "usage_limit_reached",
                 "message": "Window exhausted",
                 "resets_at": self.reset,
             }
-            if self.step in ("accepted", "visible"):
+            if self.step in ("accepted", "visible", "late"):
                 frames = [created]
                 if self.step == "visible":
                     frames.append({"type": "response.output_text.delta", "delta": "partial", "output_index": 0})
@@ -110,6 +112,8 @@ class Provider:
             "phase": "final_answer",
             "content": [{"type": "output_text", "text": "OK"}],
         }
+        if self.step == "web":
+            output["content"] = [{"type": "output_text", "text": "Archive checksum 1234"}]
         if self.step == "tool":
             output = {"type": "function_call", "name": "lookup", "arguments": "{}", "call_id": "call_1"}
         response = {
@@ -124,6 +128,10 @@ class Provider:
         return 200, [created, added, done, {"type": "response.completed", "response": response}]
 
 
+class UnsafeReplay(AssertionError):
+    """Stable labels for violations that a successful response may conceal."""
+
+
 def verify(step: str, sent: Body, result: Reply, provider: Provider, owner: str | None, spent: set[str]) -> None:
     """Independent safety and progress checks over observed dispatches and client events."""
     status, frames = result
@@ -135,10 +143,13 @@ def verify(step: str, sent: Body, result: Reply, provider: Provider, owner: str 
     terminals = [f for f in frames if f.get("type") in ("response.completed", "response.failed", "error")]
     assert len(terminals) == 1, (step, "terminal count", len(terminals), status)
     terminal = terminals[0]
-    if step in ("accepted", "visible"):
+    if step in ("accepted", "visible", "late"):
         assert len(calls) == 1 and terminal["type"] == "response.failed", "replayed an accepted operation"
         assert sum(f.get("delta") == "partial" for f in frames) == int(step == "visible")
         assert terminal["response"]["error"]["resets_at"] == provider.reset
+        return
+    if step == "bound":
+        assert len(calls) == 1 and terminal["type"] == "error" and status == 502, "moved unverified web history"
         return
     if step == "exhausted":
         assert len({a for a, _, _ in calls} | spent) == 2 and status == 429
@@ -153,16 +164,19 @@ def verify(step: str, sent: Body, result: Reply, provider: Provider, owner: str 
         assert len(calls) == 2 and account != owner
         spent.add(calls[0][0])
     if account != owner or len(calls) > 1:
-        assert not body.get("previous_response_id"), "reused a dead or foreign anchor"
+        if body.get("previous_response_id"):
+            raise UnsafeReplay("foreign_or_dead_anchor")
     expected = sent["input"][1:] if step in ("standard", "fallback") else sent["input"]
     if body.get("previous_response_id"):
-        assert body["input"] and body["input"][-1] == expected[-1], "lost the current delta"
+        if not body["input"] or body["input"][-1] != expected[-1]:
+            raise UnsafeReplay("lost_delta")
     else:
 
         def strip_ids(items):
             return [{k: v for k, v in item.items() if k != "id"} for item in items]
 
-        assert strip_ids(body["input"]) == strip_ids(expected), (step, "lost or reordered history")
+        if strip_ids(body["input"]) != strip_ids(expected):
+            raise UnsafeReplay("lost_history")
     if step in ("standard", "fallback"):
         assert not lite and body["tools"] == [SEARCH], "historical Lite marker overrode current tools"
     if step == "lite" and not body.get("previous_response_id"):
@@ -170,7 +184,7 @@ def verify(step: str, sent: Body, result: Reply, provider: Provider, owner: str 
 
 
 async def play(plan: tuple[str, ...], provider: Provider, send: Callable[[Body], Awaitable[Reply]]) -> None:
-    history = [BUNDLE, BASE] if plan[0] == "lite" else []
+    history: list[Body] = [BUNDLE, BASE] if plan[0] == "lite" else []
     if plan[0] == "compact":
         history.append({"type": "compaction", "encrypted_content": "synthetic-summary"})
     spent: set[str] = set()
@@ -178,6 +192,19 @@ async def play(plan: tuple[str, ...], provider: Provider, send: Callable[[Body],
     for i, step in enumerate(plan):
         provider.step = step
         provider.attempts.clear()
+        if i and plan[i - 1] == "web":
+            url = "https://example.org/archive"
+            actions = [
+                {"type": "search", "query": "archive", "queries": ["archive", "hash"]},
+                {"type": "open_page", "url": url},
+                {"type": "find_in_page", "url": url, "pattern": "checksum"},
+            ]
+            if step == "bound":
+                actions[-1]["file_id"] = "file_bound"
+            history[-1:-1] = [
+                {"type": "web_search_call", "status": "completed", "id": f"ws_{n}", "action": action}
+                for n, action in enumerate(actions)
+            ]
         if step == "cipher":
             history.append({"type": "compaction", "encrypted_content": "rejected-summary"})
         if history and history[-1].get("type") == "function_call":
@@ -214,11 +241,19 @@ def main() -> None:
     parser.add_argument("--case", choices=CASES, default="handoff")
     parser.add_argument("--seed", type=int)
     args = parser.parse_args()
-    url = urlsplit(args.url)
-    if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port or url.port == args.port:
-        parser.error("use two distinct loopback HTTP ports")
     plan = CASES[args.case] if args.seed is None else generate(args.seed, 6)
     provider = Provider(int(time.time()) + 3600)
+
+    with loopback(args.url, args.port, provider) as send:
+        asyncio.run(play(plan, provider, send))
+        print("passed", *plan)
+
+
+@contextmanager
+def loopback(endpoint: str, port: int, provider: Provider):
+    url = urlsplit(endpoint)
+    if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port or url.port == port or not 0 < port < 65536:
+        raise ValueError("use two distinct loopback HTTP ports")
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args) -> None:
@@ -239,6 +274,8 @@ def main() -> None:
                 self.wfile.write(json.dumps({"error": events[0]["error"]}).encode())
             else:
                 for event in events:
+                    if provider.step == "late" and event["type"] == "response.failed":
+                        time.sleep(0.15)
                     self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
 
     async def send(body: Body) -> Reply:
@@ -257,16 +294,16 @@ def main() -> None:
                 },
             )
             response = conn.getresponse()
+            provider.reset_header = response.getheader("x-codex-primary-reset-at")
             return decode(response.status, response.read().decode())
         finally:
             conn.close()
 
-    with http.server.HTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with http.server.HTTPServer(("127.0.0.1", port), Handler) as server:
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            asyncio.run(play(plan, provider, send))
-            print("passed", *plan)
+            yield send
         finally:
             server.shutdown()
             worker.join()
