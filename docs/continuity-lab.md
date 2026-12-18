@@ -39,3 +39,11 @@ On the fork candidate all nine named and five seeded conversations passed. On up
 These cases target known incidents. A failure means the proxy missed a specific downstream expectation. Several seeds can exercise the same underlying fault. The results cannot estimate a production failure rate.
 
 Real Codex app-server completed the spare-account handoff and the three-turn handoff followed by a stale ID. It reported exhaustion both before and after acceptance. A single client connection drop before dispatch produced a retry and one successful upstream submission. A sustained outage can exhaust the client's retry budget. A transport error after dispatch does not by itself prove retrying is safe.
+
+## Search handoff
+
+A verified native resend can keep completed search actions with one query, a query list or both. It also keeps page opens and page matches with ordinary HTTP(S) URLs. The receiving account sees the recorded action without its old response item ID. This does not perform another search. A missing answer, unfinished action, extra reference or invalid page record can still block recovery.
+
+On December 18, two Free Luna models across three accounts provided a small unanchored replay check. Without tools the recipient identified both filenames written into two queries, with or without IDs. Removing the calls lost both. For four package hashes independently checked against PyPI, the recipient recovered none from search records alone and all four when the visible answer contained the hash. A second check kept the original answer but asked for previously unreported digits. Both same-account and cross-account continuations returned unknown in all four cases.
+
+Those checks measure replay, not warm server memory. Keep important findings in the visible answer. A continuation may need to look them up again. The bridge regression uses synthetic search, open_page and find_in_page records together and checks that the spare receives the actions in order and the answer intact.

@@ -678,6 +678,7 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     [
         "single",
         "catalog",
+        "web_history",
         "earlier_owner",
         "earlier_spare",
         "type_only",
@@ -708,7 +709,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
                 seen.append((self.account, json.loads(text)))
                 return await super().send_text(text)
             seen.append((self.account, json.loads(text)))
-            if len(seen) == 3 and case in ("healthy", "catalog"):
+            if len(seen) == 3 and case in ("healthy", "catalog", "web_history"):
                 return await super().send_text(text)
             self.sent_text.append(text)
             detail = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
@@ -805,10 +806,21 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
             {**base, "id": f"msg_update{i}", "content": [{"type": "input_text", "text": f"update {i}"}]}
             for i in range(3)
         ]
+    url = "https://example.org/docs"
+    records = [
+        {"type": "web_search_call", "status": "completed", "action": action}
+        for action in (
+            {"type": "search", "query": "docs", "queries": ["docs", "release"]},
+            {"type": "open_page", "url": url},
+            {"type": "find_in_page", "url": url, "pattern": "SHA256"},
+        )
+    ]
+    if case == "web_history":
+        history[1:1] = [{**record, "id": f"ws_{i}"} for i, record in enumerate(records)]
     result = await send(history, metadata)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     assert seen[0][0] == seen[1][0]
-    if case == "catalog" and route != NATIVE:
+    if case in ("catalog", "web_history") and route != NATIVE:
         # /v1 lacks native Codex session affinity and cannot claim this proof.
         assert len(seen) == 2 and result.status_code == 502
         return
@@ -835,10 +847,14 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         assert seen[2][0] != seen[1][0]
         assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
         assert "previous_response_id" not in seen[2][1]
+    if case == "web_history":
+        replay = seen[-1][1]["input"]
+        assert [x for x in replay if x.get("type") == "web_search_call"] == records
+        assert replay[-2]["content"] == history[-2]["content"]
     if case == "catalog":
         assert seen[-1][1]["tools"] == [search]
         assert [x["content"] for x in seen[-1][1]["input"][-4:]] == [x["content"] for x in history[-4:]]
-    if case in ("healthy", "catalog"):
+    if case in ("healthy", "catalog", "web_history"):
         _completed(result)
     elif case == "local":
         # Native streams can commit a keepalive before the spare rejects the payload.
@@ -859,9 +875,9 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()
         # The refused attempt releases its reservation before recovery
         # acquires another. Only successful turns can consume quota.
-        assert sum(r.status == "finalized" for r in reservations) == 1 + int(case in ("healthy", "catalog")), [
-            r.status for r in reservations
-        ]
+        assert sum(r.status == "finalized" for r in reservations) == 1 + int(
+            case in ("healthy", "catalog", "web_history")
+        ), [r.status for r in reservations]
         assert all(r.status in ("released", "finalized") for r in reservations)
 
 

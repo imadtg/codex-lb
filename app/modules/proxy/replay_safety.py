@@ -1562,18 +1562,41 @@ def _codex_trailing_context(item: dict[str, JsonValue]) -> bool:
 _CODEX_SEARCH_ITEMS = frozenset({"web_search_call", "tool_search_call", "tool_search_output"})
 
 
+def _replayable_web_action(action: dict[str, JsonValue]) -> bool:
+    kind = action.get("type")
+    if kind == "search":
+        if action.keys() - {"type", "query", "queries"}:
+            return False
+        if "query" in action and not _is_nonblank_string(action["query"]):
+            return False
+        if "queries" not in action:
+            return "query" in action
+        queries = action["queries"]
+        return isinstance(queries, list) and bool(queries) and all(_is_nonblank_string(q) for q in queries)
+
+    if kind == "find_in_page":
+        if action.keys() != {"type", "url", "pattern"} or not _is_nonblank_string(action["pattern"]):
+            return False
+    elif kind != "open_page" or action.keys() != {"type", "url"}:
+        return False
+    url = action["url"]
+    if not isinstance(url, str) or any(c.isspace() or not c.isprintable() or c == "\\" for c in url):
+        return False
+    try:
+        page = urlsplit(url)
+        return page.scheme in ("http", "https") and bool(page.hostname) and page.username is None and page.port != 0
+    except ValueError:
+        return False
+
+
 def _completed_codex_search(item: dict[str, JsonValue]) -> bool:
-    """Keep only self-contained query records and local tool declarations."""
+    """Keep only self-contained web actions and local tool declarations."""
     if item.get("status") != "completed":
         return False
     if item["type"] == "web_search_call":
         action = item.get("action")
         return (
-            item.keys() == {"type", "action", "status"}
-            and isinstance(action, dict)
-            and action.keys() == {"type", "query"}
-            and action["type"] == "search"
-            and _is_nonblank_string(action["query"])
+            item.keys() == {"type", "action", "status"} and isinstance(action, dict) and _replayable_web_action(action)
         )
     if item.get("execution") != "client" or not _is_nonblank_string(item.get("call_id")):
         return False

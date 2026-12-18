@@ -735,8 +735,10 @@ creating another turn. Explicit cache keys remain significant.
 The normal request parser moves plain developer messages into the instructions
 field. During a model switch, their recorded positions distinguish a block
 between a final answer and the next user message from a partial turn.
-Completed client tool searches and web queries stay in native replay but
-cannot establish completion. See the [build comparison](../../../docs/downstream-verification.md).
+Native replay preserves completed client tool searches, single and multiple
+queries, page opens and page matches. These records cannot establish
+completion or restore unpublished results. See the
+[search handoff evidence](../../../docs/continuity-lab.md#search-handoff). See the [build comparison](../../../docs/downstream-verification.md).
 
 ## Transcript write scheduling
 

@@ -146,6 +146,37 @@ WEB = {"type": "web_search_call", "status": "completed", "action": {"type": "sea
 ANSWER = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}
 
 
+def test_native_multi_query_replay_without_primary_query():
+    items: list[Any] = [USER, {**WEB, "action": {"type": "search", "queries": ["one", "two"]}}, ANSWER, USER]
+    assert project_codex_unanchored_input({"input": items}) == items
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"type": "search", "queries": []},
+        {"type": "search", "queries": ["valid", " "]},
+        {"type": "search", "queries": "docs"},
+        {"type": "search", "query": None, "queries": ["valid"]},
+        {"type": "search", "query": "docs", "queries": [{"file_id": "bound"}]},
+        {"type": "open_page", "url": "file:///private"},
+        {"type": "open_page", "url": "https:///missing"},
+        {"type": "open_page", "url": "https://user@example.org"},
+        {"type": "open_page", "url": "https://example.org:99999"},
+        {"type": "open_page", "url": "https://[bad"},
+        {"type": "open_page", "url": "https://ex\nample.org"},
+        {"type": "open_page", "url": "https://example.org", "file_id": "bound"},
+        {"type": "find_in_page", "url": "https://example.org", "pattern": " "},
+        {"type": "find_in_page", "url": "https://example.org"},
+        {"type": "unknown", "url": "https://example.org"},
+    ],
+)
+def test_native_search_rejects_invalid_web_actions(action):
+    items: list[Any] = [USER, {**WEB, "action": action}, ANSWER, USER]
+    assert project_codex_unanchored_input({"input": items}) is None
+    assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) is None
+
+
 def test_native_search_requires_a_separate_answer():
     items = [USER, {**SEARCH, "id": "ts_1"}, FOUND, WEB, ANSWER, USER]
     assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) == [
