@@ -1467,6 +1467,7 @@ class DurableBridgeRepository:
         instance_id: str,
         owner_epoch: int,
         draining: bool,
+        refused_empty_session: bool = False,
     ) -> DurableBridgeSessionSnapshot | None:
         """Release the lease with a single fenced UPDATE.
 
@@ -1481,6 +1482,25 @@ class DurableBridgeRepository:
             "state": HttpBridgeSessionState.DRAINING if draining else HttpBridgeSessionState.CLOSED,
             "closed_at": None if draining else now,
         }
+        if refused_empty_session and not draining:
+            # Use the same owner/epoch fence as release. Even a canceled reader
+            # must not detach a newer anchor or an unresolved operation.
+            empty = and_(
+                HttpBridgeSessionRecord.latest_response_id.is_(None),
+                HttpBridgeSessionRecord.latest_turn_state.is_(None),
+                HttpBridgeSessionRecord.latest_input_item_count.is_(None),
+                HttpBridgeSessionRecord.latest_input_full_fingerprint.is_(None),
+                HttpBridgeSessionRecord.latest_pending_tool_calls_json.is_(None),
+                HttpBridgeSessionRecord.continuity_abandonment_scope.is_(None),
+                HttpBridgeSessionRecord.continuity_abandoned_at.is_(None),
+                ~exists().where(HttpBridgeOperationRecord.session_id == session_id),
+                ~exists().where(HttpBridgeRecoveryAttemptRecord.session_id == session_id),
+                ~exists().where(HttpBridgeSessionAlias.session_id == session_id),
+            )
+            values["continuity_abandonment_scope"] = case(
+                (empty, _REQUEST_PATH_ABANDONMENT_SCOPE),
+                else_=HttpBridgeSessionRecord.continuity_abandonment_scope,
+            )
         return await self._execute_fenced_session_update(
             session_id=session_id,
             instance_id=instance_id,

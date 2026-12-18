@@ -2651,6 +2651,7 @@ async def _release_http_bridge_session_durable_lease_resources(
                 instance_id=instance_id,
                 owner_epoch=durable_owner_epoch,
                 draining=shutdown_state.is_bridge_drain_active(),
+                refused_empty_session=session.refused_empty_session,
             )
             # Fenced releases return the current owner snapshot, while a
             # missing row returns None. Only an ownerless snapshot (or a

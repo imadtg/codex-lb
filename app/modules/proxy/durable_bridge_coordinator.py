@@ -534,6 +534,7 @@ class DurableBridgeSessionCoordinator:
         instance_id: str,
         owner_epoch: int,
         draining: bool,
+        refused_empty_session: bool = False,
     ) -> DurableBridgeLookup | None:
         async with self._session() as session:
             snapshot = await DurableBridgeRepository(session).release_session(
@@ -541,6 +542,7 @@ class DurableBridgeSessionCoordinator:
                 instance_id=instance_id,
                 owner_epoch=owner_epoch,
                 draining=draining,
+                refused_empty_session=refused_empty_session,
             )
         if snapshot is None:
             return None

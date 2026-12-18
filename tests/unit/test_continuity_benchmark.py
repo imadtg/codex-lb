@@ -174,3 +174,23 @@ async def test_loopback_adapter_exercises_real_http():
             worker.join()
     assert row["result"] == "passed"
     assert summarize({"http": row})["retries"] == 1
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_cli_can_require_correct_reset_headers(monkeypatch, tmp_path, strict):
+    target = tmp_path / "result.json"
+
+    def run(plans, revision):
+        assert revision == "worktree"
+        turn = dict(step="late", triggered=True, attempts=1, ms=150, reset_header=False)
+        return {
+            key: dict(plan=plan, goal="stop", result="passed", turns=[turn], unsafe=[]) for key, plan in plans.items()
+        }
+
+    monkeypatch.setattr("scripts.continuity_benchmark.run_bridge", run)
+    args = ["bench", "--case", "delayed", "--worktree", "--output", str(target)]
+    if strict:
+        args.append("--require-reset-headers")
+    monkeypatch.setattr(sys, "argv", args)
+    assert main() == int(strict)
+    assert json.loads(target.read_text())["summary"]["reset_headers"]["late"] == {"measured": 1, "correct": 0}

@@ -1363,6 +1363,8 @@ class _WebSocketRequestState:
     # recovery from the socket reader to the operation-owning stream.
     bridge_quota_handoff_eligible: bool = False
     usage_refusal: UsageRefusal | None = None
+    prior_usage_refusal: UsageRefusal | None = None
+    account_health_error_handled: bool = False
     recovery_alias_receipt: DurableBridgeAliasRegistrationReceipt | None = None
     logical_thread_key: str | None = None
     bridge_soft_capacity_reroute_allowed: bool = False
@@ -1555,6 +1557,7 @@ class _HTTPBridgeSession:
     api_key: ApiKeyData | None = None
     codex_session: bool = False
     prewarmed: bool = False
+    refused_empty_session: bool = False
     access_token_expires_at: float | None = None
     prewarm_lock: anyio.Lock | None = None
     upstream_turn_state: str | None = None

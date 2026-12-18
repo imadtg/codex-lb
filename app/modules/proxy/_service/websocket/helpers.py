@@ -1803,6 +1803,7 @@ def _rewrite_websocket_continuity_corruption_event(
 def _rewrite_websocket_previous_response_owner_unavailable_event(
     *,
     request_state: _WebSocketRequestState,
+    error_code: str = "upstream_unavailable",
 ) -> tuple[OpenAIEvent | None, dict[str, JsonValue] | None, str | None, str]:
     _record_continuity_fail_closed(
         surface="websocket_stream",
@@ -1811,7 +1812,7 @@ def _rewrite_websocket_previous_response_owner_unavailable_event(
         session_id=request_state.session_id,
     )
     rewritten_event_payload = response_failed_event(
-        "upstream_unavailable",
+        error_code,
         "Previous response owner account is unavailable; retry later.",
         error_type="server_error",
         response_id=_websocket_downstream_response_id(request_state),

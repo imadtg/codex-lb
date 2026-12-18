@@ -7143,10 +7143,15 @@ class _HTTPBridgeStreamingMixin:
                                 PREVIOUS_RESPONSE_STREAM_INCOMPLETE_MESSAGE,
                             ),
                         )
-                    raise ProxyResponseError(
+                    failure = ProxyResponseError(
                         request_state.error_http_status_override,
                         _openai_error_envelope_from_response_failed_payload(block_payload),
                     )
+                    if request_state.prior_usage_refusal is not None and failure.status_code == 429:
+                        # Combine deadlines only on egress. Settlement still receives
+                        # the untouched provider error for the replacement account.
+                        failure = request_state.prior_usage_refusal.after_bridge_failure(failure, now=clock.time())
+                    raise failure
                 if block_event_type == "response.failed" and (
                     getattr(event_queue, "delivery_deadline_exceeded", False)
                     or getattr(event_queue, "terminal_budget_exceeded", False)

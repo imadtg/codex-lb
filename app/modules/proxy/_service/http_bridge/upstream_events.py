@@ -3078,7 +3078,7 @@ class _HTTPBridgeUpstreamEventsMixin:
         else:
             await self._handle_stream_error(account, error, code)
         if request_state is not None:
-            setattr(request_state, "account_health_error_handled", True)
+            request_state.account_health_error_handled = True
 
     async def _process_parsed_http_bridge_upstream_event(
         self: Any,
@@ -4187,6 +4187,11 @@ class _HTTPBridgeUpstreamEventsMixin:
                     event, payload, event_type, rewritten_text = (
                         _rewrite_websocket_previous_response_owner_unavailable_event(
                             request_state=status_request_state,
+                            # A refused owner with no safe handoff is a known outcome.
+                            # Native clients treat upstream_unavailable as a broken connection.
+                            error_code="previous_response_owner_unavailable"
+                            if quota_refusal and not status_request_state.enforce_openai_sdk_contract
+                            else "upstream_unavailable",
                         )
                     )
                     event_block = f"data: {rewritten_text}\n\n"
@@ -4283,8 +4288,14 @@ class _HTTPBridgeUpstreamEventsMixin:
                         surface="http_bridge",
                         trigger="capacity_error",
                     )
+                original_account_id = session.account.id
                 retried = staged and await self._retry_http_bridge_precreated_request(session)
                 if retried:
+                    if quota_refusal and session.account.id != original_account_id:
+                        # The old penalty is already queued. The replacement owns its
+                        # own outcome, even though it shares the same request state.
+                        status_request_state.prior_usage_refusal = quota_refusal
+                        status_request_state.account_health_error_handled = False
                     return
                 async with session.pending_lock:
                     if status_request_state in session.pending_requests:
@@ -4763,6 +4774,19 @@ class _HTTPBridgeUpstreamEventsMixin:
             ):
                 normalize_error_event = True
                 status_request_state.error_http_status_override = 429
+                if (
+                    status_request_state.prior_usage_refusal is not None
+                    and status_request_state.previous_response_id is None
+                    and not status_request_state.file_required_preferred_account
+                    and not status_request_state.operation_registered
+                    and not session.last_completed_response_id
+                    and not session.previous_response_ids
+                ):
+                    # A newly claimed session refused on both accounts never acquired
+                    # an anchor. The fenced release rechecks persisted evidence.
+                    session.refused_empty_session = True
+                    session.upstream_control.retire_after_drain = True
+                    session.upstream_control.reconnect_requested = True
         settlement_payload = payload
         settlement_event = event
         settlement_event_type = event_type

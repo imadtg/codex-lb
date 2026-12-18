@@ -32721,6 +32721,7 @@ async def test_http_bridge_retire_after_drain_waits_for_queued_submission(
         instance_id="instance-retire-drain",
         owner_epoch=3,
         draining=False,
+        refused_empty_session=False,
     )
     release_account_lease.assert_awaited_once_with(lease)
     assert session.account_lease is None
@@ -32786,6 +32787,7 @@ async def test_http_bridge_retire_after_drain_does_not_cancel_current_upstream_r
         instance_id="instance-reader-retire",
         owner_epoch=7,
         draining=False,
+        refused_empty_session=False,
     )
     release_account_lease.assert_awaited_once_with(lease)
     assert session.account_lease is None
@@ -39645,6 +39647,7 @@ async def test_retire_stale_pending_http_bridge_session_unregisters_aliases_and_
         instance_id="instance-cleanup",
         owner_epoch=7,
         draining=False,
+        refused_empty_session=False,
     )
     release_account_lease.assert_awaited_once_with(lease)
     assert session.account_lease is None
@@ -44940,6 +44943,7 @@ async def test_http_bridge_reader_failed_precreated_replay_retires_when_request_
         instance_id="instance-log-fails",
         owner_epoch=3,
         draining=False,
+        refused_empty_session=False,
     )
     cast(Any, upstream).close.assert_awaited_once()
 
@@ -45021,6 +45025,7 @@ async def test_http_bridge_reader_unexpected_processing_error_fails_pending_requ
         instance_id="instance-reader-crash",
         owner_epoch=9,
         draining=False,
+        refused_empty_session=False,
     )
     cast(Any, upstream).close.assert_awaited_once()
     write_request_log.assert_awaited_once()

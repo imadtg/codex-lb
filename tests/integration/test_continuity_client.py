@@ -129,7 +129,7 @@ env_key="LAB_KEY"
         th.join(3)
 
 
-@pytest.mark.parametrize("case", ["single", "spare", "accepted", "handoff", "disconnect"])
+@pytest.mark.parametrize("case", ["single", "spare", "accepted", "delayed", "visible", "handoff", "disconnect"])
 async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case):
     def blocked(*a, **kw):
         raise AssertionError("No live connections")
@@ -196,7 +196,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
                 return
             self.sent_text.append(text)
-            if case == "accepted":
+            if case in ("accepted", "delayed", "visible"):
                 await self._messages.put(
                     _FakeUpstreamMessage(
                         "text",
@@ -205,6 +205,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                         ),
                     )
                 )
+            if case == "visible":
+                frame = {
+                    "type": "response.output_text.delta",
+                    "item_id": "msg_early",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": "partial",
+                }
+                await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
             err = openai_error(
                 "usage_limit_reached",
                 "Window exhausted",
@@ -214,6 +223,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             await self._messages.put(
                 _FakeUpstreamMessage("text", text=json.dumps({"type": "error", "status": 429, **err}))
             )
+
+        async def receive(self):
+            frame = await super().receive()
+            if case == "delayed" and frame.text and json.loads(frame.text)["type"] == "error":
+                await asyncio.sleep(0.15)
+            return frame
 
     async def connect(headers, token, account_id, **kwargs):
         ws = WS("resp_" + account_id + "_" + str(len(seen)))
@@ -286,7 +301,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         if case == "single":
             assert "try again at" in err["message"].lower()
 
-    if case == "accepted":
+    if case in ("accepted", "delayed", "visible"):
         assert any((w.get("primary") or {}).get("usedPercent") == 100 for w in snapshots)
     if os.getenv("LAB_T3"):
         subprocess.run(

@@ -17,6 +17,8 @@ from app.core.clients.proxy import ProxyResponseError
 from app.core.utils.time import utcnow
 from app.db.models import (
     Base,
+    HttpBridgeOperationRecord,
+    HttpBridgeRecoveryAttemptRecord,
     HttpBridgeSessionAlias,
     HttpBridgeSessionRecord,
     HttpBridgeSessionState,
@@ -3987,3 +3989,52 @@ async def test_completed_history_is_unique_across_chunks_and_scoped(
         )
         await session.commit()
         assert await lookup() is None
+
+
+@pytest.mark.parametrize(
+    "evidence", ["empty", "ordinary", "draining", "newer", "anchor", "turn", "operation", "recovery", "alias"]
+)
+async def test_refused_empty_session_release_checks_durable_evidence(coordinator, async_session_factory, evidence):
+    claim = await coordinator.claim_live_session(
+        session_key_kind="session_header",
+        session_key_value="lab",
+        api_key_id=None,
+        instance_id="instance-a",
+        owner_process_epoch="test",
+        lease_ttl_seconds=60,
+        account_id="acc-1",
+        model="gpt-5.4",
+        service_tier=None,
+        latest_turn_state="turn" if evidence == "turn" else None,
+        latest_response_id="resp" if evidence == "anchor" else None,
+        allow_takeover=True,
+    )
+    sid = claim.session_id
+    async with async_session_factory() as db:
+        if evidence == "operation":
+            db.add(HttpBridgeOperationRecord(session_id=sid, operation_id="test", request_fingerprint="test"))
+        elif evidence == "recovery":
+            db.add(HttpBridgeRecoveryAttemptRecord(session_id=sid, request_id="req", request_fingerprint="test"))
+        elif evidence == "alias":
+            db.add(
+                HttpBridgeSessionAlias(
+                    session_id=sid,
+                    alias_kind="previous_response_id",
+                    alias_value="resp",
+                    alias_hash="hash",
+                    api_key_scope="scope",
+                )
+            )
+        await db.commit()
+    released = await coordinator.release_live_session(
+        session_id=sid,
+        instance_id="instance-a",
+        owner_epoch=claim.owner_epoch - int(evidence == "newer"),
+        draining=evidence == "draining",
+        refused_empty_session=evidence != "ordinary",
+    )
+    assert released is not None
+    assert released.continuity_abandoned == (evidence == "empty")
+    assert released.account_id == (None if evidence == "empty" else "acc-1")
+    if evidence == "newer":
+        assert released.owner_instance_id == "instance-a"

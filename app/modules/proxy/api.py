@@ -8402,6 +8402,63 @@ def _startup_event_error(block: str, *, convert_event_errors: bool, clock: Clock
     return envelope if convert_event_errors else None
 
 
+async def _probe_codex_quota_prefix(
+    first: str,
+    stream: AsyncIterator[str],
+    *,
+    headers: dict[str, str],
+    tasks: list[asyncio.Task[str]],
+    timeout_seconds: float,
+    scheduler: Scheduler,
+    clock: Clock,
+) -> AsyncIterator[str]:
+    """Codex HTTP only reads quota windows from headers. Keep accepted work on the same stream."""
+    deadline = clock.monotonic() + min(timeout_seconds, 0.4)
+    response_id = _response_id_from_event_payload(_parse_sse_payload(first) or {})
+    prefix = [first]
+    size = len(first)
+    saw_text = False
+    while len(prefix) < 8 and size < 16384:
+        remaining = deadline - clock.monotonic()
+        if remaining <= 0:
+            break
+        following = _create_first_stream_probe_task(stream, scheduler=scheduler)
+        ready = await _wait_for_first_stream_probe(
+            following, timeout_seconds=remaining, capacity_wait_event=None, scheduler=scheduler, clock=clock
+        )
+        if not ready or following.cancelled() or following.exception() is not None:
+            # The response owns exactly one outstanding read, including cancellation and EOF.
+            tasks.append(following)
+            return _prepend_items(prefix, _prepend_first_task(following, stream))
+        block = following.result()
+        prefix.append(block)
+        size += len(block)
+        payload = _parse_sse_payload(block) or {}
+        kind = payload.get("type")
+        if kind in ("error", "response.failed"):
+            terminal_id = _response_id_from_event_payload(payload)
+            if response_id and terminal_id and terminal_id != response_id:
+                break
+            terminal = _stream_event_error_envelope(block)
+            if terminal is not None and terminal.error is not None:
+                now = clock.time()
+                refusal = UsageRefusal.from_openai(terminal.error, now=now)
+                if refusal is not None and refusal.resets_at is not None and refusal.resets_at > now:
+                    # A cached window could otherwise override the actual refusal.
+                    for name in tuple(headers):
+                        if name.lower().startswith(("x-codex-primary-", "x-codex-secondary-")):
+                            del headers[name]
+                    headers["x-codex-primary-used-percent"] = "100"
+                    headers["x-codex-primary-reset-at"] = str(refusal.resets_at)
+            break
+        if kind == "response.output_text.delta" and not saw_text:
+            saw_text = True
+            deadline = min(deadline, clock.monotonic() + 0.1)
+        elif kind not in ("response.in_progress", "response.output_item.added", "response.content_part.added"):
+            break
+    return _prepend_items(prefix, stream)
+
+
 async def _probe_stream_startup_error(
     stream: AsyncIterator[str],
     *,
@@ -8536,34 +8593,15 @@ async def _probe_stream_startup_error(
         and handoff_task_sink is not None
         and (_parse_sse_payload(first) or {}).get("type") == "response.created"
     ):
-        # Codex consumes limits from HTTP headers. After creation a 429 would
-        # lose the accepted response, and SSE insufficient_quota loses its reset.
-        # Peek once, retaining the same task for normal streaming and teardown.
-        following = _create_first_stream_probe_task(stream, scheduler=scheduler)
-        handoff_task_sink.append(following)
-        if (
-            await _wait_for_first_stream_probe(
-                following,
-                timeout_seconds=min(0.05, timeout_seconds),
-                capacity_wait_event=None,
-                scheduler=scheduler,
-                clock=clock,
-            )
-            and not following.cancelled()
-            and following.exception() is None
-        ):
-            terminal = _stream_event_error_envelope(following.result())
-            if terminal is not None and terminal.error is not None:
-                refusal = UsageRefusal.from_openai(terminal.error, now=clock.time())
-                if refusal is not None and refusal.resets_at is not None and refusal.resets_at > clock.time():
-                    # This refusal describes the pool. Mixing in cached windows
-                    # can make clients wait for an unrelated, later reset.
-                    for name in tuple(codex_reset_headers):
-                        if name.lower().startswith(("x-codex-primary-", "x-codex-secondary-")):
-                            del codex_reset_headers[name]
-                    codex_reset_headers["x-codex-primary-used-percent"] = "100"
-                    codex_reset_headers["x-codex-primary-reset-at"] = str(refusal.resets_at)
-        return _prepend_first(first, _prepend_first_task(following, stream)), None
+        return await _probe_codex_quota_prefix(
+            first,
+            stream,
+            headers=codex_reset_headers,
+            tasks=handoff_task_sink,
+            timeout_seconds=timeout_seconds,
+            scheduler=scheduler,
+            clock=clock,
+        ), None
     return _prepend_first(first, stream), None
 
 

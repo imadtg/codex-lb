@@ -12,6 +12,7 @@ from scripts.continuity_lab import CASES, MARKER, Provider, decode, generate, pl
 from tests.integration.test_http_promotion_accounting import _key
 from tests.integration.test_http_responses_bridge import (
     _cleanup_http_bridge_sessions,  # noqa: F401
+    _client_reporting_committed_stream_failures,
     _FakeBridgeUpstreamWebSocket,
     _FakeUpstreamMessage,
     _import_account,
@@ -28,7 +29,7 @@ async def test_conversation(async_client, app_instance, monkeypatch, case):
     await play(generate(case, 6) if isinstance(case, int) else CASES[case], provider, send)
 
 
-async def make_bridge(async_client, app_instance, monkeypatch, provider):
+async def make_bridge(async_client, app_instance, monkeypatch, provider, *, before_reply=None, sockets=None):
     _install_bridge_settings(monkeypatch, enabled=True)
     for account in ["lab-a", "lab-b"]:
         await _import_account(async_client, account, account + "@example.com")
@@ -41,6 +42,8 @@ async def make_bridge(async_client, app_instance, monkeypatch, provider):
             self.sent_text.append(text)
             body = json.loads(text)
             _, events = provider.attempt(self.account, body, body.get("client_metadata", {}).get(MARKER) == "true")
+            if before_reply is not None:
+                await before_reply()
             for event in events:
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(event)))
 
@@ -56,19 +59,21 @@ async def make_bridge(async_client, app_instance, monkeypatch, provider):
     async def connect(headers, token, account_id, **kwargs):
         socket = Socket()
         socket.account = account_id
+        if sockets is not None:
+            sockets.append(socket)
         return socket
 
     monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
     monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
 
-    async def send(body):
+    async def send(body, *, thread="lab"):
         r = await async_client.post(
             "/backend-api/codex/responses",
             json=body,
             headers={
                 "authorization": "Bearer " + key["key"],
-                "session-id": "lab",
-                "thread-id": "lab",
+                "session-id": thread,
+                "thread-id": thread,
                 "user-agent": "codex_exec/0.178.0",
                 "originator": "codex_cli_rs",
                 "accept": "text/event-stream",
@@ -79,3 +84,19 @@ async def make_bridge(async_client, app_instance, monkeypatch, provider):
         return decode(r.status_code, r.text)
 
     return send
+
+
+async def test_native_unsafe_web_history_returns_owner_error(app_instance, monkeypatch):
+    provider = Provider(int(time.time()) + 3600)
+    async with _client_reporting_committed_stream_failures(app_instance) as client:
+        send = await make_bridge(client, app_instance, monkeypatch, provider)
+
+        async def check(body):
+            status, events = await send(body)
+            if provider.step == "bound":
+                assert len(provider.attempts) == 1
+                assert status == 502
+                assert events[0]["error"]["code"] == "previous_response_owner_unavailable"
+            return status, events
+
+        await play(("web", "bound"), provider, check)

@@ -47,3 +47,11 @@ A verified native resend can keep completed search actions with one query, a que
 On December 18, two Free Luna models across three accounts provided a small unanchored replay check. Without tools the recipient identified both filenames written into two queries, with or without IDs. Removing the calls lost both. For four package hashes independently checked against PyPI, the recipient recovered none from search records alone and all four when the visible answer contained the hash. A second check kept the original answer but asked for previously unreported digits. Both same-account and cross-account continuations returned unknown in all four cases.
 
 Those checks measure replay, not warm server memory. Keep important findings in the visible answer. A continuation may need to look them up again. The bridge regression uses synthetic search, open_page and find_in_page records together and checks that the spare receives the actions in order and the answer intact.
+
+## Where native resume works
+
+Codex 0.178.0 uses the HTTP rate-limit headers for the reset window. In isolated tests a rate-limit event embedded in the stream did not restore the action. Changing the error code to induce a retry risked submitting accepted work again.
+
+For native streams allowed to expose quota, the proxy briefly checks for a confirmed subscription failure after creation. It waits at most 400 ms or the shorter configured startup probe interval. The first text delta limits the remaining wait to 100 ms. A second delta or another substantive event stops the check. It reads at most eight blocks including creation and stops requesting more once the prefix reaches 16,384 characters. It forwards all events in order. This can delay the first visible event. Once HTTP headers are sent, later failures still reach the stream but T3 may lack a reset action.
+
+When a search action has an unknown reference and its owner refuses the request for quota, the native bridge returns HTTP 502 with `previous_response_owner_unavailable`. It cannot safely send that history to another account. A verified search history can still move to a spare.

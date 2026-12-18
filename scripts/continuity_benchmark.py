@@ -23,6 +23,8 @@ from scripts.compare_downstream import ROOT, git, isolated_env
 from scripts.continuity_lab import Body, Provider, Reply, UnsafeReplay, loopback, play
 
 PROFILE = "continuity-v1"
+SESSION_PROFILE = "sessions-v1"
+TRANSITIONS = ("overlap", "reconnect", "reset_window")
 FAULTS = ("quota", "stale", "exhausted", "accepted", "late", "visible", "bound", "fallback")
 STOP = ("accepted", "late", "visible", "bound", "exhausted")
 HISTORIES = ("ok", "compact", "tool", "lite", "web")
@@ -48,6 +50,21 @@ def fixed() -> Plans:
         depleted=("compact", "quota", "exhausted"),
     )
     return plans
+
+
+def sessions() -> Plans:
+    return {
+        "parallel-pair": ("overlap", "2"),
+        "parallel-four": ("overlap", "4"),
+        "reconnect-plain": ("reconnect", "ok"),
+        "reconnect-tool": ("reconnect", "tool"),
+        "reconnect-web": ("reconnect", "web"),
+        "reconnect-compact": ("reconnect", "compact"),
+        "reset-first": ("reset_window", "first"),
+        "reset-second": ("reset_window", "second"),
+        "reset-first-measured": ("reset_window", "first-measured"),
+        "reset-second-measured": ("reset_window", "second-measured"),
+    }
 
 
 def explore(seed: int) -> tuple[str, ...]:
@@ -161,11 +178,19 @@ async def measure(plan: tuple[str, ...], provider: Meter, send: Callable[[Body],
 
 
 def run_bridge(plans: Plans, revision: str) -> dict[str, Body]:
-    """Run the same tests and driver against the app and config from one trusted local commit."""
+    """Use a disposable snapshot of a trusted revision or the local checkout."""
     with tempfile.TemporaryDirectory(prefix="lb-benchmark-") as directory:
         root = Path(directory)
-        with tarfile.open(fileobj=io.BytesIO(git("archive", revision, "app", "config"))) as archive:
-            archive.extractall(root, filter="data")
+        if revision == "worktree":
+            for directory_name in ("app", "config"):
+                shutil.copytree(
+                    ROOT / directory_name,
+                    root / directory_name,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "static"),
+                )
+        else:
+            with tarfile.open(fileobj=io.BytesIO(git("archive", revision, "app", "config"))) as archive:
+                archive.extractall(root, filter="data")
         shutil.copy2(ROOT / "pyproject.toml", root)
         shutil.copytree(ROOT / "tests", root / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (root / "scripts").mkdir()
@@ -200,14 +225,15 @@ def summarize(rows: dict[str, Body]) -> Body:
         raise ValueError("no observations")
     turns = [turn for row in rows.values() for turn in row["turns"]]
     samples = sorted(turn["ms"] for turn in turns)
-    planned = Counter(step for row in rows.values() for step in row["plan"] if step in FAULTS)
+    planned = Counter(step for row in rows.values() for step in row["plan"] if step in (*FAULTS, *TRANSITIONS))
     observed = Counter(turn["step"] for turn in turns if turn["triggered"])
     return {
         "cases": len(rows),
         "results": dict(Counter(row["result"] for row in rows.values())),
         "goals": {
             goal: dict(Counter(row["result"] for row in rows.values() if row["goal"] == goal))
-            for goal in ("completion", "stop", "reset", "refusal")
+            for goal in ("completion", "stop", "reset", "refusal", *TRANSITIONS)
+            if any(r["goal"] == goal for r in rows.values())
         },
         "faults": {name: {"planned": total, "observed": observed[name]} for name, total in planned.items()},
         "unsafe": dict(Counter(label for row in rows.values() for label in row["unsafe"])),
@@ -230,15 +256,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--ref", help="Trusted local application revision (default HEAD)")
+    target.add_argument("--worktree", action="store_true", help="Test the current checkout including local changes")
     target.add_argument("--url", help="Fresh disposable loopback proxy, one case at a time")
     parser.add_argument("--port", type=int, default=18891, help="Synthetic upstream port with --url")
+    parser.add_argument(
+        "--sessions", action="store_true", help="Exercise bridge lifecycle across account windows and threads"
+    )
     parser.add_argument("--seed", type=int, help="Exploration only, first seed")
     parser.add_argument("--count", type=int, help="Number of consecutive exploratory seeds")
     parser.add_argument("--case", help="One fixed workload case ID")
+    parser.add_argument(
+        "--require-reset-headers",
+        action="store_true",
+        help="Fail the run if an accepted quota failure lacked the expected HTTP reset",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.sessions and (args.seed is not None or args.url):
+        parser.error("sessions require a local bridge and do not accept exploratory seeds")
     if args.seed is None:
-        plans = fixed()
+        plans = sessions() if args.sessions else fixed()
         if args.count is not None or (args.case is not None and args.case not in plans):
             parser.error("choose a fixed case or supply --seed with --count")
         if args.case:
@@ -257,13 +294,26 @@ def main() -> int:
             rows = {name: asyncio.run(measure(plan, provider, send))}
         revision = "external-loopback"
     else:
-        revision = git("rev-parse", "--verify", "--end-of-options", (args.ref or "HEAD") + "^{commit}").decode().strip()
+        revision = (
+            "worktree"
+            if args.worktree
+            else git("rev-parse", "--verify", "--end-of-options", (args.ref or "HEAD") + "^{commit}").decode().strip()
+        )
         rows = run_bridge(plans, revision)
     summary = summarize(rows)
     mode = "exploration" if args.seed is not None else "replay" if args.case else "fixed"
-    report = dict(profile=PROFILE, mode=mode, revision=revision, summary=summary, cases=rows)
+    profile = SESSION_PROFILE if args.sessions else PROFILE
+    headers_ok = all(item["measured"] == item["correct"] for item in summary["reset_headers"].values())
+    report = dict(
+        require_reset_headers=args.require_reset_headers,
+        profile=profile,
+        mode=mode,
+        revision=revision,
+        summary=summary,
+        cases=rows,
+    )
     args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(PROFILE, mode, revision)
+    print(profile, mode, revision)
     for goal, counts in summary["goals"].items():
         if counts:
             print(f"{goal}: {counts.get('passed', 0)}/{sum(counts.values())} verified")
@@ -275,7 +325,7 @@ def main() -> int:
     for name, row in rows.items():
         if row["result"] != "passed":
             print(name, row["result"], row["unsafe"] or row.get("error") or row.get("missing"))
-    return int(summary["results"].get("passed", 0) != len(plans))
+    return int(summary["results"].get("passed", 0) != len(plans) or (args.require_reset_headers and not headers_ok))
 
 
 if __name__ == "__main__":
