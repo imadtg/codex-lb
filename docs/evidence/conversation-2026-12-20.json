@@ -1,0 +1,235 @@
+{
+  "base": "fd5d4cb0bd7665e7deaa425b0881bd14abd2c399",
+  "runs": {
+    "candidate": {
+      "fence_checks": 38880,
+      "states": 57600,
+      "expected_states": 57600,
+      "edges": 771840,
+      "events": {
+        "tick": 57600,
+        "0/ready": 57600,
+        "0/short": 57600,
+        "0/long": 57600,
+        "0/paused": 57600,
+        "1/ready": 57600,
+        "1/short": 57600,
+        "1/long": 57600,
+        "1/paused": 57600,
+        "portable": 5760,
+        "file": 5760,
+        "turn": 5760,
+        "session": 5760,
+        "single": 5760,
+        "text": 5760,
+        "reasoning": 5760,
+        "compact": 5760,
+        "search": 5760,
+        "lite": 5760,
+        "pending": 5760,
+        "settled": 5760,
+        "delta": 5760,
+        "missing": 5760,
+        "toggle_image": 5760,
+        "switch_model": 5760,
+        "send": 5760,
+        "accept": 5760,
+        "quota": 17280,
+        "stale": 5760,
+        "disconnect": 17280,
+        "unfenced": 5760,
+        "reject": 5760,
+        "finish": 11520,
+        "tool_call": 11520,
+        "show": 11520,
+        "reconnect": 28800,
+        "stop": 23040,
+        "timeout": 5760,
+        "new_request": 5760
+      },
+      "checks": 172800,
+      "transitions": {
+        "ready->ready": 144000,
+        "ready->sent": 1608,
+        "sent->sent": 51840,
+        "sent->accepted": 5760,
+        "sent->refused": 5760,
+        "sent->stale": 5760,
+        "sent->lost": 5760,
+        "sent->uncertain": 5760,
+        "sent->stopped": 5760,
+        "ready->stopped": 4152,
+        "accepted->accepted": 51840,
+        "accepted->stopped": 11520,
+        "accepted->ready": 11520,
+        "accepted->visible": 5760,
+        "refused->refused": 51840,
+        "refused->sent": 224,
+        "refused->stopped": 11296,
+        "stale->stale": 51840,
+        "stale->sent": 224,
+        "stale->stopped": 11296,
+        "lost->lost": 51840,
+        "lost->stopped": 5728,
+        "lost->expired": 5760,
+        "uncertain->uncertain": 51840,
+        "uncertain->stopped": 11520,
+        "stopped->stopped": 51840,
+        "stopped->ready": 5760,
+        "lost->sent": 32,
+        "visible->visible": 57600,
+        "visible->stopped": 11520,
+        "visible->ready": 11520,
+        "expired->expired": 51840,
+        "expired->stopped": 11520
+      },
+      "violations": {},
+      "status": "clean"
+    },
+    "wrong_model": {
+      "status": "detected",
+      "witness": [
+        "changed_history/http_bridge/text",
+        [
+          "switch_model"
+        ]
+      ]
+    },
+    "drop_image": {
+      "status": "detected",
+      "witness": [
+        "changed_history/http_bridge/text",
+        [
+          "toggle_image"
+        ]
+      ]
+    },
+    "ignore_repeated_timeout": {
+      "status": "detected",
+      "witness": [
+        "session_fence",
+        [
+          "silence",
+          "silence"
+        ]
+      ]
+    },
+    "expire_early": {
+      "status": "detected",
+      "witness": [
+        "session_fence",
+        [
+          "poison",
+          "599"
+        ]
+      ]
+    },
+    "repeat_visible": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/text",
+        [
+          "send",
+          "accept",
+          "show"
+        ]
+      ]
+    },
+    "repeat_accepted": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/text",
+        [
+          "send",
+          "accept"
+        ]
+      ]
+    },
+    "move_file": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/text",
+        [
+          "file"
+        ]
+      ]
+    },
+    "move_turn": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/text",
+        [
+          "turn"
+        ]
+      ]
+    },
+    "move_session": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/text",
+        [
+          "session"
+        ]
+      ]
+    },
+    "drop_fence": {
+      "status": "detected",
+      "witness": [
+        "wrong_fence/http_bridge/delta",
+        [
+          "delta",
+          "send",
+          "disconnect"
+        ]
+      ]
+    },
+    "unsafe_reconnect": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/delta",
+        [
+          "delta",
+          "send",
+          "unfenced"
+        ]
+      ]
+    },
+    "old_disconnect": {
+      "status": "detected",
+      "witness": [
+        "unsafe_replay/http_bridge/delta",
+        [
+          "delta",
+          "send",
+          "disconnect",
+          "timeout"
+        ]
+      ]
+    },
+    "repeat_answer": {
+      "status": "detected",
+      "witness": [
+        "changed_history/http_bridge/text",
+        [
+          "tick"
+        ]
+      ]
+    },
+    "dead_end": {
+      "status": "detected",
+      "witness": [
+        "wrong_failover/http_bridge/text",
+        [
+          "send",
+          "quota"
+        ]
+      ]
+    }
+  },
+  "hashes": {
+    "app/core/balancer/logic.py": "859eb7b70261471faf666a34b08940715a08179e1f74d8277c47b56eb9310555",
+    "app/modules/proxy/replay_relocation.py": "db764f2e62e0da1cd98d0902b4ca03275cdcac7adbff8ca7656e21d3a9fbd52e",
+    "app/modules/proxy/_service/http_bridge/quarantine.py": "b908753b0542f15b7163f2dff45f179df20dcb0efbdd4de18221366b04062649",
+    "app/modules/proxy/replay_safety.py": "470f3c4ee648a2f3c7767a0f64b9948239070d430a9b7e5f2c3623e68ba054a8"
+  }
+}

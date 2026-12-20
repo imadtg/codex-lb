@@ -1,0 +1,14 @@
+{
+  "base": "fd5d4cb0bd7665e7deaa425b0881bd14abd2c399",
+  "codex": "0.179.0",
+  "first": 0,
+  "stock_only": true,
+  "checks": {
+    "single": "passed",
+    "stock-early": "passed",
+    "handoff": "passed",
+    "stock-late": "missing_reset",
+    "stock-silent": "passed",
+    "stock-schedule": "passed"
+  }
+}

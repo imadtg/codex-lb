@@ -1,0 +1,131 @@
+--- a/codex-rs/codex-api/src/error.rs
++++ b/codex-rs/codex-api/src/error.rs
+@@ -1,4 +1,6 @@
+ use crate::rate_limits::RateLimitError;
++use chrono::DateTime;
++use chrono::Utc;
+ use codex_client::TransportError;
+ use codex_http_client::RetryAfter;
+ use codex_protocol::error::AudioInputErrorKind;
+@@ -28,6 +30,8 @@
+     ContextWindowExceeded,
+     #[error("quota exceeded")]
+     QuotaExceeded,
++    #[error("usage limit reached")]
++    UsageLimitReached(DateTime<Utc>),
+     #[error("spend limit exceeded")]
+     SpendLimitExceeded(SpendLimitScope),
+     #[error("usage not included")]
+@@ -142,6 +146,15 @@
+         .and_then(Value::as_str)
+         .filter(|message| !message.trim().is_empty());
+     match (code, status) {
++        ("insufficient_quota", None)
++            if error.get("type").and_then(Value::as_str) == Some("usage_limit_reached") => {
++            let reset = error
++                .get("resets_at")
++                .and_then(Value::as_i64)
++                .filter(|seconds| *seconds > 0)
++                .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0));
++            Some(reset.map_or(ApiError::QuotaExceeded, ApiError::UsageLimitReached))
++        }
+         ("insufficient_quota" | "credit_balance_exhausted", None) => Some(ApiError::QuotaExceeded),
+         ("usage_not_included", None) => Some(ApiError::UsageNotIncluded),
+         ("invalid_prompt", None) => Some(ApiError::InvalidPrompt {
+--- a/codex-rs/codex-api/src/api_bridge.rs
++++ b/codex-rs/codex-api/src/api_bridge.rs
+@@ -37,6 +37,7 @@
+         | ApiError::ContextWindowExceeded
+         | ApiError::SpendLimitExceeded(_)
+         | ApiError::QuotaExceeded
++        | ApiError::UsageLimitReached(_)
+         | ApiError::UsageNotIncluded
+         | ApiError::SessionBudgetExceeded
+         | ApiError::FlexUnavailable
+@@ -66,6 +67,14 @@
+             CodexErrorDetails::APISpendLimitExceeded(scope).into()
+         }
+         ApiError::QuotaExceeded => CodexErr::QuotaExceeded,
++        ApiError::UsageLimitReached(reset) => CodexErr::UsageLimitReached(UsageLimitReachedError {
++            plan_type: None,
++            resets_at: Some(reset),
++            limit_window_minutes: None,
++            rate_limits: None,
++            promo_message: None,
++            rate_limit_reached_type: None,
++        }),
+         ApiError::UsageNotIncluded => CodexErr::UsageNotIncluded,
+         ApiError::SessionBudgetExceeded => CodexErr::SessionBudgetExceeded,
+         ApiError::Retryable { message, .. } => CodexErr::Stream(message),
+--- a/codex-rs/codex-api/src/sse/responses_error_tests.rs
++++ b/codex-rs/codex-api/src/sse/responses_error_tests.rs
+@@ -489,3 +489,27 @@
+         Some(Duration::from_secs(2))
+     );
+ }
++
++#[tokio::test(start_paused = true)]
++async fn terminal_usage_reset_survives_both_sse_forms_without_retry() {
++    use codex_protocol::error::CodexErrorDetails;
++
++    for event in error_forms(json!({
++        "code": "insufficient_quota", "type": "usage_limit_reached", "resets_at": 1900000000
++    })) {
++        let error = map_api_error(keep_open_error(event).await);
++        assert_eq!(error.retry_delay(/*retry_count*/ 1), None);
++        let CodexErrorDetails::UsageLimitReached(usage) = error.details() else {
++            panic!("missing usage deadline");
++        };
++        assert_eq!(usage.resets_at.map(|at| at.timestamp()), Some(1900000000));
++    }
++
++    for reset in [json!(null), json!("tomorrow"), json!(-1), json!(i64::MAX)] {
++        for event in error_forms(json!({
++            "code": "insufficient_quota", "type": "usage_limit_reached", "resets_at": reset
++        })) {
++            assert!(matches!(keep_open_error(event).await, crate::ApiError::QuotaExceeded));
++        }
++    }
++}
+--- a/codex-rs/cli/src/doctor.rs
++++ b/codex-rs/cli/src/doctor.rs
+@@ -2532,6 +2532,7 @@
+         | ApiError::ContextWindowExceeded
+         | ApiError::SpendLimitExceeded(_)
+         | ApiError::QuotaExceeded
++        | ApiError::UsageLimitReached(_)
+         | ApiError::UsageNotIncluded
+         | ApiError::SessionBudgetExceeded
+         | ApiError::FlexUnavailable
+--- a/codex-rs/ext/guardian-v2/src/async_scorer/sampler/execution.rs
++++ b/codex-rs/ext/guardian-v2/src/async_scorer/sampler/execution.rs
+@@ -162,6 +162,7 @@
+                 | ApiError::ResponseIncomplete(_)
+                 | ApiError::SpendLimitExceeded(_)
+                 | ApiError::QuotaExceeded
++                | ApiError::UsageLimitReached(_)
+                 | ApiError::UsageNotIncluded
+                 | ApiError::SessionBudgetExceeded
+                 | ApiError::RateLimit(_)
+--- a/codex-rs/ext/guardian-v2/src/async_scorer/metrics.rs
++++ b/codex-rs/ext/guardian-v2/src/async_scorer/metrics.rs
+@@ -51,7 +51,7 @@
+             ApiError::WebsocketMessageTooLarge => "websocket_message_too_large",
+             ApiError::ResponseIncomplete(_) => "incomplete_response",
+             ApiError::ContextWindowExceeded => "context_window_exceeded",
+-            ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded => "quota_exceeded",
++            ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded | ApiError::UsageLimitReached(_) => "quota_exceeded",
+             ApiError::UsageNotIncluded => "usage_not_included",
+             ApiError::SessionBudgetExceeded => "session_budget_exceeded",
+             ApiError::Retryable { .. } => "retryable_api_error",
+--- a/codex-rs/response-debug-context/src/lib.rs
++++ b/codex-rs/response-debug-context/src/lib.rs
+@@ -75,7 +75,7 @@
+         }
+         ApiError::ResponseIncomplete(_) => "incomplete response".to_string(),
+         ApiError::ContextWindowExceeded => "context window exceeded".to_string(),
+-        ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded => "quota exceeded".to_string(),
++        ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded | ApiError::UsageLimitReached(_) => "quota exceeded".to_string(),
+         ApiError::UsageNotIncluded => "usage not included".to_string(),
+         ApiError::SessionBudgetExceeded => "session budget exceeded".to_string(),
+         ApiError::Retryable { .. } => "retryable error".to_string(),

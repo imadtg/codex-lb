@@ -1,0 +1,8552 @@
+{
+  "base": "fd5d4cb0bd7665e7deaa425b0881bd14abd2c399",
+  "missing_seeds": [],
+  "coverage": 120,
+  "possible": 120,
+  "unobserved": [],
+  "cases": {
+    "0": {
+      "seed": 0,
+      "plan": [
+        "lite",
+        "ok",
+        "late"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "1": {
+      "seed": 1,
+      "plan": [
+        "compact",
+        "ok",
+        "stale",
+        "accepted"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "2": {
+      "seed": 2,
+      "plan": [
+        "ok",
+        "accepted"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "3": {
+      "seed": 3,
+      "plan": [
+        "compact",
+        "ok",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "4": {
+      "seed": 4,
+      "plan": [
+        "compact",
+        "ok",
+        "quota"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "5": {
+      "seed": 5,
+      "plan": [
+        "web",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "6": {
+      "seed": 6,
+      "plan": [
+        "web",
+        "quota"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "7": {
+      "seed": 7,
+      "plan": [
+        "tool",
+        "quota"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "8": {
+      "seed": 8,
+      "plan": [
+        "compact",
+        "stale",
+        "visible"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "9": {
+      "seed": 9,
+      "plan": [
+        "lite",
+        "stale",
+        "stale",
+        "visible"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "10": {
+      "seed": 10,
+      "plan": [
+        "web",
+        "quota"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "11": {
+      "seed": 11,
+      "plan": [
+        "lite",
+        "stale",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "12": {
+      "seed": 12,
+      "plan": [
+        "lite",
+        "stale",
+        "visible"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "13": {
+      "seed": 13,
+      "plan": [
+        "tool",
+        "ok",
+        "visible"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "14": {
+      "seed": 14,
+      "plan": [
+        "ok",
+        "ok",
+        "stale",
+        "late"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "15": {
+      "seed": 15,
+      "plan": [
+        "compact",
+        "exhausted"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "16": {
+      "seed": 16,
+      "plan": [
+        "tool",
+        "stale",
+        "late"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "17": {
+      "seed": 17,
+      "plan": [
+        "web",
+        "stale",
+        "late"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "21": {
+      "seed": 21,
+      "plan": [
+        "compact",
+        "stale",
+        "late"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "22": {
+      "seed": 22,
+      "plan": [
+        "compact",
+        "accepted"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "23": {
+      "seed": 23,
+      "plan": [
+        "tool",
+        "accepted"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "25": {
+      "seed": 25,
+      "plan": [
+        "lite",
+        "visible"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "26": {
+      "seed": 26,
+      "plan": [
+        "compact",
+        "ok",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "27": {
+      "seed": 27,
+      "plan": [
+        "lite",
+        "stale",
+        "stale",
+        "visible"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "30": {
+      "seed": 30,
+      "plan": [
+        "web",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "31": {
+      "seed": 31,
+      "plan": [
+        "ok",
+        "ok",
+        "quota"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "32": {
+      "seed": 32,
+      "plan": [
+        "ok",
+        "visible"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "33": {
+      "seed": 33,
+      "plan": [
+        "web",
+        "visible"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "34": {
+      "seed": 34,
+      "plan": [
+        "web",
+        "ok",
+        "visible"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "35": {
+      "seed": 35,
+      "plan": [
+        "web",
+        "ok",
+        "late"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "37": {
+      "seed": 37,
+      "plan": [
+        "web",
+        "exhausted"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "39": {
+      "seed": 39,
+      "plan": [
+        "compact",
+        "stale",
+        "accepted"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "40": {
+      "seed": 40,
+      "plan": [
+        "lite",
+        "ok",
+        "ok",
+        "late"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "41": {
+      "seed": 41,
+      "plan": [
+        "lite",
+        "ok",
+        "visible"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "45": {
+      "seed": 45,
+      "plan": [
+        "tool",
+        "stale",
+        "late"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "47": {
+      "seed": 47,
+      "plan": [
+        "tool",
+        "quota"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "48": {
+      "seed": 48,
+      "plan": [
+        "web",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "49": {
+      "seed": 49,
+      "plan": [
+        "ok",
+        "stale",
+        "accepted"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "50": {
+      "seed": 50,
+      "plan": [
+        "lite",
+        "stale",
+        "visible"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "51": {
+      "seed": 51,
+      "plan": [
+        "compact",
+        "ok",
+        "ok",
+        "visible"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "52": {
+      "seed": 52,
+      "plan": [
+        "tool",
+        "exhausted"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "56": {
+      "seed": 56,
+      "plan": [
+        "web",
+        "quota"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "57": {
+      "seed": 57,
+      "plan": [
+        "ok",
+        "ok",
+        "visible"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "58": {
+      "seed": 58,
+      "plan": [
+        "web",
+        "visible"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "59": {
+      "seed": 59,
+      "plan": [
+        "compact",
+        "quota"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "61": {
+      "seed": 61,
+      "plan": [
+        "lite",
+        "exhausted"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "62": {
+      "seed": 62,
+      "plan": [
+        "web",
+        "accepted"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "63": {
+      "seed": 63,
+      "plan": [
+        "lite",
+        "stale",
+        "late"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "65": {
+      "seed": 65,
+      "plan": [
+        "lite",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "66": {
+      "seed": 66,
+      "plan": [
+        "ok",
+        "stale",
+        "visible"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "70": {
+      "seed": 70,
+      "plan": [
+        "ok",
+        "stale",
+        "quota"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "71": {
+      "seed": 71,
+      "plan": [
+        "tool",
+        "ok",
+        "stale",
+        "visible"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "73": {
+      "seed": 73,
+      "plan": [
+        "tool",
+        "exhausted"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "75": {
+      "seed": 75,
+      "plan": [
+        "lite",
+        "stale",
+        "stale",
+        "accepted"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "76": {
+      "seed": 76,
+      "plan": [
+        "tool",
+        "stale",
+        "visible"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "78": {
+      "seed": 78,
+      "plan": [
+        "compact",
+        "late"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "81": {
+      "seed": 81,
+      "plan": [
+        "web",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "82": {
+      "seed": 82,
+      "plan": [
+        "compact",
+        "stale",
+        "visible"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "84": {
+      "seed": 84,
+      "plan": [
+        "tool",
+        "quota"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "86": {
+      "seed": 86,
+      "plan": [
+        "ok",
+        "stale",
+        "ok",
+        "accepted"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "87": {
+      "seed": 87,
+      "plan": [
+        "compact",
+        "ok",
+        "ok",
+        "late"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "88": {
+      "seed": 88,
+      "plan": [
+        "lite",
+        "late"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "91": {
+      "seed": 91,
+      "plan": [
+        "ok",
+        "ok",
+        "ok",
+        "quota"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "92": {
+      "seed": 92,
+      "plan": [
+        "lite",
+        "stale",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "93": {
+      "seed": 93,
+      "plan": [
+        "lite",
+        "stale",
+        "ok",
+        "accepted"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "94": {
+      "seed": 94,
+      "plan": [
+        "web",
+        "accepted"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "96": {
+      "seed": 96,
+      "plan": [
+        "tool",
+        "stale",
+        "visible"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "97": {
+      "seed": 97,
+      "plan": [
+        "compact",
+        "stale",
+        "accepted"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "98": {
+      "seed": 98,
+      "plan": [
+        "tool",
+        "ok",
+        "stale",
+        "quota"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "101": {
+      "seed": 101,
+      "plan": [
+        "web",
+        "exhausted"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "107": {
+      "seed": 107,
+      "plan": [
+        "compact",
+        "stale",
+        "stale",
+        "late"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "110": {
+      "seed": 110,
+      "plan": [
+        "lite",
+        "ok",
+        "stale",
+        "quota"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "112": {
+      "seed": 112,
+      "plan": [
+        "lite",
+        "stale",
+        "stale",
+        "quota"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "113": {
+      "seed": 113,
+      "plan": [
+        "ok",
+        "stale",
+        "ok",
+        "quota"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "121": {
+      "seed": 121,
+      "plan": [
+        "ok",
+        "exhausted"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "122": {
+      "seed": 122,
+      "plan": [
+        "web",
+        "exhausted"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "123": {
+      "seed": 123,
+      "plan": [
+        "ok",
+        "ok",
+        "quota"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "124": {
+      "seed": 124,
+      "plan": [
+        "tool",
+        "ok",
+        "ok",
+        "accepted"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "133": {
+      "seed": 133,
+      "plan": [
+        "lite",
+        "stale",
+        "late"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "135": {
+      "seed": 135,
+      "plan": [
+        "tool",
+        "stale",
+        "stale",
+        "late"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "136": {
+      "seed": 136,
+      "plan": [
+        "web",
+        "ok",
+        "quota"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "139": {
+      "seed": 139,
+      "plan": [
+        "ok",
+        "stale",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "140": {
+      "seed": 140,
+      "plan": [
+        "ok",
+        "late"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "142": {
+      "seed": 142,
+      "plan": [
+        "web",
+        "stale",
+        "ok",
+        "quota"
+      ],
+      "credential": "paused",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "144": {
+      "seed": 144,
+      "plan": [
+        "lite",
+        "quota"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "145": {
+      "seed": 145,
+      "plan": [
+        "lite",
+        "ok",
+        "stale",
+        "accepted"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "148": {
+      "seed": 148,
+      "plan": [
+        "lite",
+        "ok",
+        "stale",
+        "late"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "154": {
+      "seed": 154,
+      "plan": [
+        "compact",
+        "stale",
+        "visible"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "158": {
+      "seed": 158,
+      "plan": [
+        "compact",
+        "accepted"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "159": {
+      "seed": 159,
+      "plan": [
+        "lite",
+        "quota"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "160": {
+      "seed": 160,
+      "plan": [
+        "ok",
+        "stale",
+        "stale",
+        "visible"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "170": {
+      "seed": 170,
+      "plan": [
+        "tool",
+        "stale",
+        "stale",
+        "accepted"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "174": {
+      "seed": 174,
+      "plan": [
+        "ok",
+        "ok",
+        "quota"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "175": {
+      "seed": 175,
+      "plan": [
+        "lite",
+        "accepted"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "179": {
+      "seed": 179,
+      "plan": [
+        "compact",
+        "accepted"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "184": {
+      "seed": 184,
+      "plan": [
+        "tool",
+        "visible"
+      ],
+      "credential": "expired",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "187": {
+      "seed": 187,
+      "plan": [
+        "tool",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "193": {
+      "seed": 193,
+      "plan": [
+        "web",
+        "ok",
+        "late"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "194": {
+      "seed": 194,
+      "plan": [
+        "web",
+        "exhausted"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "200": {
+      "seed": 200,
+      "plan": [
+        "ok",
+        "accepted"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "213": {
+      "seed": 213,
+      "plan": [
+        "compact",
+        "ok",
+        "late"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "228": {
+      "seed": 228,
+      "plan": [
+        "compact",
+        "ok",
+        "ok",
+        "quota"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "229": {
+      "seed": 229,
+      "plan": [
+        "web",
+        "visible"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "233": {
+      "seed": 233,
+      "plan": [
+        "compact",
+        "ok",
+        "stale",
+        "exhausted"
+      ],
+      "credential": "warning",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "235": {
+      "seed": 235,
+      "plan": [
+        "tool",
+        "ok",
+        "ok",
+        "accepted"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "245": {
+      "seed": 245,
+      "plan": [
+        "compact",
+        "stale",
+        "accepted"
+      ],
+      "credential": "removed",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "257": {
+      "seed": 257,
+      "plan": [
+        "tool",
+        "ok",
+        "late"
+      ],
+      "credential": "revoked",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "270": {
+      "seed": 270,
+      "plan": [
+        "compact",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "paused",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "286": {
+      "seed": 286,
+      "plan": [
+        "lite",
+        "late"
+      ],
+      "credential": "expired",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "304": {
+      "seed": 304,
+      "plan": [
+        "compact",
+        "quota"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "325": {
+      "seed": 325,
+      "plan": [
+        "web",
+        "exhausted"
+      ],
+      "credential": "valid",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "337": {
+      "seed": 337,
+      "plan": [
+        "compact",
+        "stale",
+        "accepted"
+      ],
+      "credential": "revoked",
+      "scope": "same",
+      "observed": [
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "377": {
+      "seed": 377,
+      "plan": [
+        "compact",
+        "ok",
+        "ok",
+        "accepted"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "418": {
+      "seed": 418,
+      "plan": [
+        "tool",
+        "ok",
+        "late"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "image"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "444": {
+      "seed": 444,
+      "plan": [
+        "tool",
+        "ok",
+        "late"
+      ],
+      "credential": "removed",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "blocked",
+          "status": 429,
+          "calls": [],
+          "allowed": [],
+          "reset": 3600,
+          "expected_reset": 3600,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            1
+          ],
+          "allowed": [
+            1
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    },
+    "451": {
+      "seed": 451,
+      "plan": [
+        "ok",
+        "ok",
+        "stale",
+        "late"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "text",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "468": {
+      "seed": 468,
+      "plan": [
+        "compact",
+        "ok",
+        "exhausted"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "515": {
+      "seed": 515,
+      "plan": [
+        "compact",
+        "stale",
+        "visible"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            0,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "text",
+        "text"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "523": {
+      "seed": 523,
+      "plan": [
+        "tool",
+        "stale",
+        "ok",
+        "quota"
+      ],
+      "credential": "warning",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            0
+          ],
+          "allowed": [
+            0
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "image",
+        "image",
+        "image",
+        "image"
+      ],
+      "windows": [
+        1,
+        2,
+        0
+      ],
+      "result": "passed"
+    },
+    "736": {
+      "seed": 736,
+      "plan": [
+        "tool",
+        "accepted"
+      ],
+      "credential": "valid",
+      "scope": "fresh",
+      "observed": [
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "image",
+          "route": "http",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": false
+        },
+        {
+          "input": "text",
+          "route": "bridge",
+          "status": 200,
+          "calls": [
+            2
+          ],
+          "allowed": [
+            1,
+            2
+          ],
+          "reset": 0,
+          "expected_reset": null,
+          "after_tick": true
+        }
+      ],
+      "retries": [
+        "text",
+        "image",
+        "text"
+      ],
+      "windows": [
+        2,
+        1,
+        0
+      ],
+      "result": "passed"
+    }
+  }
+}

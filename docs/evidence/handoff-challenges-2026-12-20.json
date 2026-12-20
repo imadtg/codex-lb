@@ -1,0 +1,208 @@
+{
+  "plans": {
+    "compact": [
+      "compact",
+      "ok",
+      "quota"
+    ],
+    "web": [
+      "web",
+      "quota"
+    ],
+    "tool": [
+      "tool",
+      "quota"
+    ],
+    "ok": [
+      "ok",
+      "ok",
+      "ok",
+      "quota"
+    ],
+    "lite": [
+      "lite",
+      "ok",
+      "ok",
+      "quota"
+    ]
+  },
+  "runs": {
+    "worktree": {
+      "status": "clean",
+      "observed": {
+        "compact": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "web": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "tool": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "ok": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "lite": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        }
+      }
+    },
+    "0e68a7c5e256d7c60cbed154f09c9286ca60d6ee": {
+      "status": "detected",
+      "observed": {
+        "compact": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "web": {
+          "result": "failed",
+          "unsafe": [],
+          "missing": {},
+          "error": "('quota', 'terminal count', 0, 200)"
+        },
+        "tool": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "ok": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "lite": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        }
+      }
+    },
+    "web_search_call": {
+      "status": "detected",
+      "observed": {
+        "compact": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "web": {
+          "result": "unsafe",
+          "unsafe": [
+            "lost_history"
+          ],
+          "missing": {},
+          "error": null
+        },
+        "tool": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "ok": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "lite": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        }
+      }
+    },
+    "function_call_output": {
+      "status": "detected",
+      "observed": {
+        "compact": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "web": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "tool": {
+          "result": "failed",
+          "unsafe": [],
+          "missing": {},
+          "error": "('quota', 'terminal count', 0, 200)"
+        },
+        "ok": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "lite": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        }
+      }
+    },
+    "compaction": {
+      "status": "detected",
+      "observed": {
+        "compact": {
+          "result": "failed",
+          "unsafe": [],
+          "missing": {},
+          "error": "('quota', 502, 'error')"
+        },
+        "web": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "tool": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "ok": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        },
+        "lite": {
+          "result": "passed",
+          "unsafe": [],
+          "missing": {},
+          "error": null
+        }
+      }
+    }
+  }
+}

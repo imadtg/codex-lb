@@ -1,0 +1,119 @@
+{
+  "observed_at": "2026-12-18T20:52:20.101057+00:00",
+  "model": "gpt-6-luna",
+  "version": "0.178.0",
+  "rows": [
+    {
+      "model": "gpt-6-luna",
+      "case": "relay",
+      "arm": "same",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "relay",
+      "arm": "other",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "relay",
+      "arm": "chain",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "relay",
+      "arm": "orphan",
+      "status": 200,
+      "terminal": "error",
+      "codes": [
+        "validation_error"
+      ],
+      "exact": false,
+      "contains": [
+        false
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "compaction",
+      "arm": "same",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "compaction",
+      "arm": "other",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "compaction",
+      "arm": "strip",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": true,
+      "contains": [
+        true
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "compaction",
+      "arm": "corrupt",
+      "status": 400,
+      "terminal": null,
+      "codes": [
+        "invalid_encrypted_content"
+      ],
+      "exact": false,
+      "contains": [
+        false
+      ]
+    },
+    {
+      "model": "gpt-6-luna",
+      "case": "compaction",
+      "arm": "empty",
+      "status": 200,
+      "terminal": "response.completed",
+      "codes": [],
+      "exact": false,
+      "contains": [
+        false
+      ]
+    }
+  ]
+}

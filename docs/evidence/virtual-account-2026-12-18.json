@@ -1,0 +1,553 @@
+{
+  "base": "fd5d4cb0bd7665e7deaa425b0881bd14abd2c399",
+  "runs": {
+    "candidate": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 174088,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {},
+      "selector_sha256": "859eb7b70261471faf666a34b08940715a08179e1f74d8277c47b56eb9310555",
+      "status": "clean"
+    },
+    "373cf9d260a120150b601d92a24ce2200c60d7a1": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 212808,
+        "quota": 50804
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "missing_exhaustion": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/expired",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "57376cf552b53cdec767fcf2cf2901d99f88aa2d920b94bbd0e609cb933f8b1c",
+      "status": "detected"
+    },
+    "c6af70745d5fad9919546ecfe53fa2b1d7572ec8": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 55780,
+        "stop": 169896,
+        "quota": 50804
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "forbidden_dispatch": {
+          "source": [
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "0/revoked",
+          "trace": [
+            "0/revoked"
+          ]
+        },
+        "missing_exhaustion": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/expired",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "3bd0e4c1bea50f89da74253a12132c86eae139b3325ce1f7bd657426ff8d6e86",
+      "status": "detected"
+    },
+    "count_dead_credentials": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 232072,
+        "quota": 31540
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "missing_exhaustion": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/expired",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "556aa7123c25217262968e89a4fd47872468aad2388cc0540b3bf0f29372327e",
+      "status": "detected"
+    },
+    "reject_warning": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 7201,
+        "stop": 178443,
+        "quota": 90836
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "unused_capacity": {
+          "source": [
+            {
+              "credential": "warning",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/warning",
+          "trace": [
+            "0/warning",
+            "1/warning"
+          ]
+        },
+        "false_exhaustion": {
+          "source": [
+            {
+              "credential": "warning",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": true
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/warning",
+            "0/cooldown",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "2f018bf4163544c7caad2300745122d6bea25c7380ca1f2ead4af7ef19da9736",
+      "status": "detected"
+    },
+    "admit_revoked": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 55780,
+        "stop": 150440,
+        "quota": 70260
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "forbidden_dispatch": {
+          "source": [
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "0/revoked",
+          "trace": [
+            "0/revoked"
+          ]
+        },
+        "missing_exhaustion": {
+          "source": [
+            {
+              "credential": "revoked",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": true
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/revoked",
+            "0/cooldown",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "387b005f1a9a8f713d285507df4c9ee769a35ca6cfb0bbece0b6bfb0f156516f",
+      "status": "detected"
+    },
+    "expiry_off_by_one": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 55780,
+        "stop": 150440,
+        "quota": 70260
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "forbidden_dispatch": {
+          "source": [
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "0/expired",
+          "trace": [
+            "0/expired"
+          ]
+        },
+        "missing_exhaustion": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": true
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/short",
+          "trace": [
+            "0/expired",
+            "0/cooldown",
+            "1/short"
+          ]
+        }
+      },
+      "selector_sha256": "04a589c353c832ac91873ada92a0b26b51f8d6b2aacfee9e63066ddfa5c0aeab",
+      "status": "detected"
+    },
+    "latest_pool_reset": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 174088,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "wrong_deadline": {
+          "source": [
+            {
+              "credential": "valid",
+              "primary": 1,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/long",
+          "trace": [
+            "0/short",
+            "1/long"
+          ]
+        }
+      },
+      "selector_sha256": "e18e88a80c401162f262c47048d7eb7224e2d9d053253eb3fe20e3d1fa5d63fd",
+      "status": "detected"
+    },
+    "first_window_reset": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 174088,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "wrong_deadline": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/both",
+          "trace": [
+            "0/expired",
+            "1/both"
+          ]
+        }
+      },
+      "selector_sha256": "8bc4c88a4f0ab51f1e716a0f418cf50279e624ac1fcaa4e91ee77326e94e6290",
+      "status": "detected"
+    },
+    "trust_unmeasured": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 137068,
+        "quota": 126544
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "false_exhaustion": {
+          "source": [
+            {
+              "credential": "expired",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "1/unmeasured",
+          "trace": [
+            "0/expired",
+            "1/unmeasured"
+          ]
+        }
+      },
+      "selector_sha256": "8a6d868328d650058edd3ffc216a5263a7e8dea8359990367884688a39d5860d",
+      "status": "detected"
+    },
+    "ignore_cooldown": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 24752,
+        "stop": 162204,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "forbidden_dispatch": {
+          "source": [
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "0/cooldown",
+          "trace": [
+            "0/cooldown"
+          ]
+        }
+      },
+      "selector_sha256": "99218a4d604348c9562a111fc25a071e789b218fb8ab369c0f7e5dd038450c2d",
+      "status": "detected"
+    },
+    "miss_reset_boundary": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 11776,
+        "stop": 175180,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 300,
+      "first": 0,
+      "length": 128,
+      "violations": {
+        "unused_capacity": {
+          "source": [
+            {
+              "credential": "warning",
+              "primary": 0,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            },
+            {
+              "credential": "valid",
+              "primary": 1,
+              "secondary": 0,
+              "measured": true,
+              "cooling": false
+            }
+          ],
+          "action": "tick",
+          "trace": [
+            "0/warning",
+            "1/short",
+            "tick"
+          ]
+        }
+      },
+      "selector_sha256": "747973c53af061e751d639739d239fee36b4e57d81a30bc77b74c0d678d2a94f",
+      "status": "detected"
+    }
+  }
+}

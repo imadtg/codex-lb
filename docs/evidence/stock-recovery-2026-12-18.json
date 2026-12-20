@@ -1,0 +1,10 @@
+{
+  "base": "fd5d4cb0bd7665e7deaa425b0881bd14abd2c399",
+  "first": 0,
+  "stock_only": true,
+  "checks": {
+    "stock-late": "missing_reset",
+    "stock-schedule": "passed",
+    "stock-early": "passed"
+  }
+}
