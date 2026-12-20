@@ -1629,11 +1629,32 @@ def codex_replay_controls(payload: Mapping[str, JsonValue]) -> dict[str, JsonVal
     checked = dict(payload)
     metadata = checked.get("client_metadata")
     if isinstance(metadata, dict):
-        ids = {"session_id", "thread_id", "turn_id", "root_turn_id"}
+        ids = {"session_id", "thread_id", "turn_id", "root_turn_id", "originator"}
         if any(not _is_nonblank_string(metadata[key]) for key in metadata.keys() & ids):
             return None
         checked["client_metadata"] = {key: value for key, value in metadata.items() if key not in ids}
     return checked
+
+
+def codex_projection_rejection_reason(payload: Mapping[str, JsonValue]) -> str:
+    """Classify a failed proof with fixed labels only. Never authorize a retry here."""
+    checked = codex_replay_controls(payload)
+    if checked is None or not _client_metadata_is_account_neutral(checked.get("client_metadata")):
+        return "client_metadata"
+    if "tools" in checked and not _codex_tools_are_local(checked["tools"]):
+        return "tool_declarations"
+    items = checked.get("input")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                return "input_item_not_object"
+            if _INTERNAL_CHAT_MESSAGE_METADATA_FIELD in item and not _codex_metadata_is_valid(
+                item[_INTERNAL_CHAT_MESSAGE_METADATA_FIELD]
+            ):
+                return "input_metadata"
+            if item.get("type") == "additional_tools" and not _codex_tools_are_local(item.get("tools")):
+                return "tool_declarations"
+    return "projection_rejected"
 
 
 def project_codex_unanchored_input(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
@@ -1861,7 +1882,23 @@ def project_codex_replay_input(
     if not responses_replay_projection_retains_required_context(
         projection, pending_tool_calls=pending_tool_calls, allow_same_owner_agent_messages=True
     ):
-        return None
+        # The durable response can predate complete direct-HTTP exchanges.
+        # Prove its exact batch separately, then check all later turns. A
+        # later answer cannot stand in for a missing result.
+        if not pending_tool_calls or settled != pending_tool_calls.keys() or projection.hoisted_instruction_in_suffix:
+            return None
+        boundary = next(
+            (
+                i
+                for i, item in enumerate(proof[prefix_size:], prefix_size)
+                if isinstance(item, dict) and _is_fresh_followup_input(item)
+            ),
+            len(proof),
+        )
+        if not responses_input_suffix_matches_pending_tool_calls(
+            proof[:boundary], stored_count=prefix_size, pending_tool_calls=pending_tool_calls
+        ) or not responses_input_suffix_retains_prior_output(proof, stored_count=boundary + 1):
+            return None
     # Keep raw positions until the prefix and outstanding tool results have been proved.
     if omitted_searches:
         return [item for i, item in enumerate(wire) if i not in omitted_searches]

@@ -1188,3 +1188,46 @@ def test_verified_codex_relocation_preserves_only_proven_input(transport: Reloca
         replace(inputs, codex_prefix=VerifiedCodexPrefix(1, {"unsettled": "function_call"})),
     ):
         assert not decide_relocation(invalid).movable
+
+
+@pytest.mark.parametrize("transport", _TRANSPORTS)
+def test_verified_native_client_label_is_data_only(transport: RelocationTransport) -> None:
+    from app.modules.proxy.replay_relocation import VerifiedCodexPrefix
+    from scripts.check_conversation import ANSWER, ASK, NEXT
+
+    inputs = RelocationInputs(
+        transport=transport,
+        evidence="definitive",
+        codex_prefix=VerifiedCodexPrefix(1, {}),
+        payload={
+            "input": json.loads(json.dumps([ASK, ANSWER, NEXT])),
+            "client_metadata": {"originator": "codex_cli_rs"},
+        },
+    )
+    assert decide_relocation(inputs).body == inputs.payload
+    for metadata in ({"originator": " "}, {"originator": 1}, {"originator": "codex_cli_rs", "owner": "opaque"}):
+        assert not decide_relocation(replace(inputs, payload={**inputs.payload, "client_metadata": metadata})).movable
+
+
+def test_tool_settlement_before_later_exchanges_requires_strong_identity():
+    from app.modules.proxy.replay_safety import durable_tool_call_identity, project_codex_replay_input
+    from scripts.check_conversation import ANSWER, ASK, CALL, NEXT, RESULT
+
+    def project(batch, identity=durable_tool_call_identity(CALL)):
+        assert identity is not None
+        return project_codex_replay_input(
+            {"input": json.loads(json.dumps([ASK, *batch, NEXT, ANSWER, NEXT]))},
+            stored_count=1,
+            pending_tool_calls={"call_one": identity},
+        )
+
+    assert project([CALL, RESULT]) is not None
+    assert project([CALL, RESULT], "function_call") is None
+    for invalid in (
+        [CALL],
+        [CALL, NEXT, RESULT],
+        [{**CALL, "arguments": "[1]"}, RESULT],
+        [CALL, RESULT, RESULT],
+        [CALL, {**RESULT, "call_id": "other"}],
+    ):
+        assert project(invalid) is None

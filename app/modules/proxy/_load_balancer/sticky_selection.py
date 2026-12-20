@@ -63,6 +63,8 @@ from app.modules.quota_planner.logic import PlannerSettings, build_routing_costs
 # a private module; operators and tests filter this logger by its public owner.
 logger = logging.getLogger("app.modules.proxy.load_balancer")
 
+CONTINUITY_OWNER_UNAVAILABLE = "continuity_owner_unavailable"
+CONTINUITY_OWNER_POLICY_CONFLICT = "continuity_owner_policy_conflict"
 _STICKY_GRACE_PERIOD_SECONDS = 10.0
 _STICKY_EXISTING_UNSET = object()
 _RECOVERABLE_STATUSES = frozenset(
@@ -134,6 +136,26 @@ class SelectionInputsProtocol(Protocol):
         accounts: list[Account],
         weekly_quota: dict[str, WeeklyQuota],
     ) -> SelectionInputsProtocol: ...
+
+
+def _required_continuity_owner_failure(
+    selection_inputs: SelectionInputsProtocol,
+    *,
+    required_account_id: str,
+) -> tuple[str, str] | None:
+    if selection_inputs.error_code is not None:
+        return None
+    eligible_ids = {account.id for account in selection_inputs.effective_continuity_owner_candidates} | {
+        account.id for account in selection_inputs.accounts
+    }
+    if required_account_id in eligible_ids:
+        return None
+    runtime_accounts = (
+        selection_inputs.accounts if selection_inputs.runtime_accounts is None else selection_inputs.runtime_accounts
+    )
+    if required_account_id not in {account.id for account in runtime_accounts}:
+        return CONTINUITY_OWNER_UNAVAILABLE, "Required continuity owner account no longer exists"
+    return CONTINUITY_OWNER_POLICY_CONFLICT, "Required continuity owner is outside the eligible account policy"
 
 
 @dataclass(frozen=True, slots=True)

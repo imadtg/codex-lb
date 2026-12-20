@@ -296,9 +296,11 @@ from app.modules.proxy.helpers import (
 from app.modules.proxy.replay_relocation import RelocationInputs, VerifiedCodexPrefix, decide_relocation
 from app.modules.proxy.replay_safety import (
     AccountNeutralReplayProjection,
+    codex_projection_rejection_reason,
     codex_replay_controls,
     input_prefix_fingerprints,
     project_codex_unanchored_input,
+    project_http_quota_history,
     project_responses_input_for_account_neutral_fresh_replay,
     responses_input_suffix_has_response_owned_prefix_settling_output_ids,
     responses_payload_is_account_neutral_fresh_replay,
@@ -687,10 +689,11 @@ def _verified_codex_resend(
     pending_tool_calls: Mapping[str, str],
 ) -> ResponsesRequest | None:
     """Prepare a candidate for definitive rejection only. Dispatch still requires the operation fence."""
+    raw = fresh.to_replay_safety_payload()
     verdict = decide_relocation(
         RelocationInputs(
             transport="http_bridge",
-            payload=fresh.to_replay_safety_payload(),
+            payload=raw,
             evidence="definitive",
             codex_prefix=VerifiedCodexPrefix(
                 stored_count,
@@ -701,7 +704,8 @@ def _verified_codex_resend(
     )
     record_continuity_decision(
         stage="payload_portability",
-        reason="verified_projection_retained" if verdict.movable else "projection_rejected",
+        reason="verified_projection_retained" if verdict.movable else codex_projection_rejection_reason(raw),
+        manifest_present=bool(pending_tool_calls),
         stored_count=stored_count,
         input_count=len(fresh.input) if isinstance(fresh.input, list) else None,
     )
@@ -2306,7 +2310,7 @@ class _HTTPBridgeStreamingMixin:
                 for key in anchor_planning_keys
             )
             fresh_reattach_anchor_tombstoned = False
-            if payload_looks_like_full_resend and not fresh_reattach_anchor_quarantined:
+            if payload_looks_like_full_resend:
                 # A transitional abandonment tombstone fences the stored
                 # anchor the same way a quarantine does: a crash between a
                 # poison settle and its registration leaves the old
@@ -2335,6 +2339,33 @@ class _HTTPBridgeStreamingMixin:
                     pending_tool_calls=durable_lookup.latest_pending_tool_calls,
                 )
             )
+            # A session timeout invalidates the socket. A self-contained
+            # native restart that would never use its anchor can still run
+            # on the durable owner. Never extend this to an abandoned anchor
+            # or use an unrelated answer to settle outstanding calls.
+            if (
+                fresh_reattach_anchor_quarantined
+                and not fresh_reattach_anchor_tombstoned
+                and not durable_anchor_trimmable
+                and codex_session_affinity
+                and not forwarded_request
+                and not payload.conversation
+                and payload.previous_response_id is None
+                and durable_lookup.latest_pending_tool_calls == {}
+                and durable_lookup.account_id is not None
+                and _codex_backend_identity(headers).thread_id is not None
+                and not any(_http_bridge_session_key_has_poisoned_anchor(self, key) for key in anchor_planning_keys)
+            ):
+                raw = payload.to_replay_safety_payload()
+                same_owner_quarantined_full_history = (
+                    _local_compaction_input(payload, durable_lookup) is not None
+                    or project_http_quota_history(raw) is not None
+                    or (
+                        isinstance(payload.input, list)
+                        and any(isinstance(item, dict) and item.get("type") == "compaction" for item in payload.input)
+                        and project_codex_unanchored_input(raw) is not None
+                    )
+                )
             if (
                 payload_looks_like_full_resend
                 and payload.previous_response_id is None
@@ -2363,7 +2394,7 @@ class _HTTPBridgeStreamingMixin:
                     404,
                     openai_error(
                         "bridge_previous_response_not_found",
-                        "The reattached anchor for this session was proven dead; resend the full conversation.",
+                        "The previous session cannot be reused. Resend the full conversation including tool results.",
                     ),
                 )
             if (
@@ -4490,6 +4521,23 @@ class _HTTPBridgeStreamingMixin:
                     trim_stored_count,
                     effective_payload.previous_response_id,
                 )
+        # A durable anchor proves the stored INPUT only. After a socket
+        # change we may lack the output signatures needed to trim a repeated
+        # answer. Prefer the verified native transcript to double-appending
+        # that answer. Never unlink an explicit client anchor here.
+        if (
+            store_context_trim_applied
+            and proxy_injected_previous_response_id
+            and payload.previous_response_id is None
+            and (not stored_output_items or stored_response_id != effective_payload.previous_response_id)
+            and durable_lookup is not None
+            and durable_lookup.latest_response_id == effective_payload.previous_response_id
+            and durable_lookup.latest_pending_tool_calls == {}
+            and durable_lookup.account_id == session.account.id
+            and (complete := codex_handoff_payload()) is not None
+        ):
+            submit_payload = complete
+            proxy_injected_previous_response_id = False
         raw_input_count = store_context_original_count if store_context_trim_applied else request_state.input_item_count
         raw_input_fingerprint = (
             store_context_original_fingerprint if store_context_trim_applied else request_state.input_full_fingerprint

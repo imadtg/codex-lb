@@ -171,6 +171,10 @@ env_key="LAB_KEY"
     "case",
     [
         "single",
+        "stock-early",
+        "stock-silent",
+        "stock-schedule",
+        "stock-late",
         "spare",
         "accepted",
         "delayed",
@@ -183,13 +187,16 @@ env_key="LAB_KEY"
     ],
 )
 async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case):
+    if case.startswith("stock-") and not os.getenv("LAB_SERVER"):
+        pytest.skip("packaged lab server required")
+
     def blocked(*a, **kw):
         raise AssertionError("No live connections")
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
     accounts = []
-    for i in range(1 if case == "single" else 2):
+    for i in range(1 if case == "single" or case.startswith("stock-") else 2):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
     async def exhaust_pool():
@@ -226,6 +233,11 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     reads = []
     reset_headers = []
 
+    refusals = []
+    deadlines = []
+    terminal_resets = []
+    due = []
+
     class WS(_FakeBridgeUpstreamWebSocket):
         account: str
 
@@ -243,7 +255,19 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     _FakeUpstreamMessage("text", text=json.dumps({"type": "error", "status": 400, **err}))
                 )
                 return
-            if case == "disconnect" or len(seen) == 1 or (case in ("handoff", "spare") and seen[-1] != seen[0]):
+            if case.startswith("stock-"):
+                # T3 can also issue background title or summary requests.
+                last = json.loads(text)["input"][-1]
+                succeed = "Say OK again." not in json.dumps(last)
+                if not succeed:
+                    refusals.append(self.account)
+                if "Continue where you left off." in json.dumps(last):
+                    due.append(time.time())
+            else:
+                succeed = (
+                    case == "disconnect" or len(seen) == 1 or (case in ("handoff", "spare") and seen[-1] != seen[0])
+                )
+            if succeed:
                 await super().send_text(text)
                 created = await self._messages.get()
                 frame_text = (await self._messages.get()).text
@@ -280,7 +304,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
                 return
             self.sent_text.append(text)
-            if case in ("accepted", "delayed", "visible", "turn-reset", "turn-reset-immediate", "turn-reset-retry"):
+            if case in (
+                "stock-late",
+                "accepted",
+                "delayed",
+                "visible",
+                "turn-reset",
+                "turn-reset-immediate",
+                "turn-reset-retry",
+            ):
                 await self._messages.put(
                     _FakeUpstreamMessage(
                         "text",
@@ -289,7 +321,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                         ),
                     )
                 )
-            if case in ("visible", "turn-reset", "turn-reset-retry"):
+            if case in ("stock-late", "visible", "turn-reset", "turn-reset-retry"):
                 frame = {
                     "type": "response.output_text.delta",
                     "item_id": "msg_early",
@@ -298,11 +330,14 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     "delta": "partial",
                 }
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
+            reset = int(time.time()) + (15 if case == "stock-schedule" else 3600)
+            if case.startswith("stock-"):
+                deadlines.append(reset)
             err = openai_error(
                 "usage_limit_reached",
                 "Window exhausted",
                 error_type="usage_limit_reached",
-                resets_at=int(time.time()) + 3600,
+                resets_at=reset,
             )
             await self._messages.put(
                 _FakeUpstreamMessage("text", text=json.dumps({"type": "error", "status": 429, **err}))
@@ -310,9 +345,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
 
         async def receive(self):
             frame = await super().receive()
+            if case == "stock-silent" and frame.text and json.loads(frame.text)["type"] == "error":
+                await asyncio.sleep(5)
             if case == "delayed" and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.sleep(0.15)
-            if case in ("turn-reset", "turn-reset-retry") and frame.text and json.loads(frame.text)["type"] == "error":
+            if (
+                case in ("stock-late", "turn-reset", "turn-reset-retry")
+                and frame.text
+                and json.loads(frame.text)["type"] == "error"
+            ):
                 await asyncio.sleep(0.65)
             return frame
 
@@ -363,6 +404,13 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             }
             headers["Authorization"] = "Bearer " + key["key"]
             r = asyncio.run_coroutine_threadsafe(client.post(NATIVE, content=body, headers=headers), loop).result(34)
+            if case == "stock-late":
+                from scripts.continuity_lab import decode
+
+                for frame in decode(r.status_code, r.text)[1]:
+                    if frame["type"] == "response.failed":
+                        detail = frame["response"]["error"]
+                        terminal_resets.append((detail["type"], detail["code"], detail.get("resets_at")))
             posts.append(r.status_code)
             reset_headers.append(r.headers.get("x-codex-primary-reset-at"))
             self.send_response(r.status_code)
@@ -378,12 +426,46 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             th = threading.Thread(target=srv.serve_forever, daemon=True)
             th.start()
             try:
-                err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
+                if case.startswith("stock-"):
+                    from tests.integration.stock_t3 import stock_t3
+
+                    failure, observed_ms = await asyncio.to_thread(stock_t3, srv, tmp_path, case)
+                else:
+                    err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
             finally:
                 await asyncio.to_thread(srv.shutdown)
                 th.join()
-                print(case, posts, seen, flush=True)
+                print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+    if case.startswith("stock-"):
+        from datetime import datetime
+
+        assert len(refusals) == 1 and len(deadlines) == 1 and not reads
+        assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
+        if case == "stock-silent":
+            assert posts.count(429) == 1, "committed before the first heartbeat"
+        if case == "stock-late":
+            assert terminal_resets == [("usage_limit_reached", "insufficient_quota", deadlines[0])]
+        reset_at = failure.get("resetAt")
+        print(case, "T3 reset present", bool(reset_at), "scheduled dispatches", len(due))
+        if os.getenv("LAB_T3"):
+            subprocess.run(
+                [
+                    os.environ["LAB_BUN"],
+                    str(Path(__file__).parents[2] / "scripts/check_t3_recovery.ts"),
+                    os.environ["LAB_T3"],
+                ],
+                input=json.dumps({"case": case, "projection": failure, "observedMs": observed_ms}),
+                text=True,
+                check=True,
+                timeout=15,
+            )
+        assert reset_at, "stock T3 failed to expose the resume deadline"
+        actual = datetime.fromisoformat(reset_at).timestamp()
+        assert 0 <= actual - deadlines[0] <= 60
+        if case == "stock-schedule":
+            assert len(due) == 1 and due[0] >= actual
+        return
     if case == "handoff":
         assert posts == [200] * 3 and not err
         assert len(seen) == 5 and seen[0] == seen[1] != seen[2] == seen[3] == seen[4]

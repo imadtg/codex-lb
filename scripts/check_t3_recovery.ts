@@ -39,15 +39,15 @@ const {mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze} = compile(
   section("packages/client-runtime/src/state/threadExecution.ts", "export function limitRecoveryOwnsSnooze", "export function threadRuntimeHasInterruptibleRun"),
 ].join("\n"), "{mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze}", {DateTime, Option, classifyCodexManagedError});
 
-const {snapshots, error, case: scenario} = await Bun.stdin.json();
+const {snapshots = [], error = {}, projection, observedMs, case: scenario} = await Bun.stdin.json();
 const snapshot = snapshots.reduce(mergeCodexRateLimits, undefined);
-const failed = error.codexErrorInfo === "usageLimitExceeded";
+const failed = projection?.class === "usage_limit" || error.codexErrorInfo === "usageLimitExceeded";
 assert.equal(failed, scenario !== "spare");
 const failure = {code: error.codexErrorInfo, message: error.message ?? ""};
-const now = Date.now();
-const at = failureResetAt(failure, snapshot, {failedAt: DateTime.makeUnsafe(now), zone: DateTime.zoneMakeNamed("UTC").value});
-assert.equal(at !== null, failed);
-if (failed) assert(Date.parse(at) > now && Date.parse(at) - now < 3700000);
+const now = observedMs ?? Date.now();
+const at = projection ? projection.resetAt ?? null : failureResetAt(failure, snapshot, {failedAt: DateTime.makeUnsafe(now), zone: DateTime.zoneMakeNamed("UTC").value});
+if (!projection) assert.equal(at !== null, failed);
+if (failed && at) assert(Date.parse(at) > now && Date.parse(at) - now < 3700000);
 const actions = new Map<string, () => void>();
 const updates: any[] = [];
 const card = compile(
@@ -73,6 +73,12 @@ function render(reset: string | null, recovery?: unknown) {
     runtime: {status: failed ? "failed" : "completed", lastErrorClass: failed ? "usage_limit" : null, usageLimitResetAt: reset},
     limitRecovery: recovery,
   }});
+}
+if (projection && !at) {
+  render(at);
+  assert.equal(actions.size, 0);
+  console.log("Mobile recovery unavailable", scenario);
+  process.exit(0);
 }
 if (failed) {
   render(null);

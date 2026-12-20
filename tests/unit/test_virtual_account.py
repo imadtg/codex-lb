@@ -1,0 +1,152 @@
+"""Property checks for the oracle, the production adapter and evidence gates."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from scripts import audit_provider
+from scripts.audit_virtual_account import LOGIC, MUTATIONS, ROOT, mutate
+from scripts.check_virtual_account import Adapter, audit, replay
+from scripts.virtual_account import Member, advance, alphabet, predict, shrink
+
+pytestmark = pytest.mark.unit
+
+
+def test_entire_two_member_graph():
+    result = audit(10, 30)
+    assert result["states"] == (6 * 8 * 2) ** 2
+    assert result["edges"] == result["states"] * 30
+    assert not result["missing"] and not result["violations"], result["violations"]
+    assert set(result["outcomes"]) == {"dispatch", "quota", "stop"}
+
+
+@settings(max_examples=150, derandomize=True, deadline=None)
+@given(
+    st.lists(st.sampled_from(alphabet(5)), min_size=1, max_size=80),
+    st.lists(st.sampled_from(("paused", "expired", "revoked", "removed")), max_size=12),
+)
+def test_disabled_members_never_change_service(trace, disabled):
+    assert replay(5, tuple(trace)) is None
+    pool = (Member(),) * 5
+    for event in trace:
+        pool = advance(pool, event)
+    with_noise = pool + tuple(Member(name) for name in disabled)
+    assert predict(pool) == predict(with_noise)
+    before = Adapter(pool).step(pool, "request")
+    after = Adapter(with_noise).step(with_noise, "request")
+    assert before == after and after[1] is None
+
+
+def test_reducer_removes_noise_and_preserves_order():
+    trace = ("tick", "0/short", "request", "1/paused", "request")
+    assert shrink(trace, lambda t: "0/short" in t and "1/paused" in t) == ("0/short", "1/paused")
+
+
+def test_mutation_sites_are_distinct_and_fail_closed():
+    source = (ROOT / LOGIC).read_text()
+    changes = {mutate(source, name) for name in MUTATIONS}
+    assert len(changes) == len(MUTATIONS) and source not in changes
+    with pytest.raises(ValueError):
+        mutate("", next(iter(MUTATIONS)))
+
+
+def test_missing_negative_and_drifted_controls():
+    compare = audit_provider.compare
+    row = dict(case="relay", arm="other", model="lab", status=200, terminal="response.completed", codes=[], exact=True)
+    assert compare([row], "lab")["relay/other"] == "match"
+    assert compare([row], "lab")["relay/chain_same"] == "missing"
+    assert compare([row], "lab")["relay/orphan"] == "missing"
+    assert compare([{**row, "exact": False}], "lab")["relay/other"] == "drift"
+    assert compare([{**row, "status": 429}], "lab")["relay/other"] == "inconclusive"
+    with pytest.raises(ValueError):
+        compare([row, row], "lab")
+
+
+def test_reject_stale_evidence(tmp_path: Path, monkeypatch):
+    report = tmp_path / "empty.json"
+    report.write_text(
+        json.dumps(dict(model="gpt-6-luna", version="0.178.0", observed_at="2000-01-01T00:00:00Z", rows=[]))
+    )
+    monkeypatch.setattr(sys, "argv", ["audit_provider", "--report", str(report)])
+    with pytest.raises(ValueError, match="freshness"):
+        audit_provider.main()
+
+
+def test_every_cross_layer_combination_has_a_generated_witness():
+    from scripts.virtual_routes import CROSS, covering_seeds, route_plan
+
+    cases = [route_plan(seed) for seed in covering_seeds(1100)]
+    assert {(plan[-1], pool[-1].credential, scope, retries[0]) for plan, pool, retries, scope in cases} == CROSS
+    assert len(cases) == 5 * 6 * 2 * 2
+
+
+def test_stock_gate_rejects_a_missing_binary(monkeypatch, tmp_path):
+    from scripts import verify_continuity
+
+    monkeypatch.delenv("LAB_SERVER", raising=False)
+    monkeypatch.setattr(sys, "argv", ["verify", "--stock-only", "--out", str(tmp_path / "reports")])
+    assert verify_continuity.main() == 1
+    assert json.loads((tmp_path / "reports/summary.json").read_text())["checks"]["LAB_SERVER"] == "missing"
+
+
+def test_full_gate_continues_after_failure_without_scoring_a_partial_run(monkeypatch, tmp_path):
+    import subprocess
+
+    from scripts import verify_continuity
+
+    monkeypatch.setattr(verify_continuity, "client_version", lambda: "0.179.0")
+    drivers = []
+
+    def fake(cmd, **kwargs):
+        if cmd[2] == "scripts.audit_provider":
+            assert cmd[-2:] == ["--client-version", "0.179.0"]
+        drivers.append(cmd[2])
+        return subprocess.CompletedProcess(cmd, int(cmd[2] == "scripts.virtual_routes"), "", "")
+
+    monkeypatch.setattr(verify_continuity, "git", lambda *args: b"test-build")
+    monkeypatch.setattr(verify_continuity, "stock", lambda: {"stock-late": "missing_reset"})
+    monkeypatch.setattr(subprocess, "run", fake)
+    out = tmp_path / "reports"
+    monkeypatch.setattr(sys, "argv", ["verify", "--out", str(out), "--provider", str(tmp_path / "report.json")])
+    assert verify_continuity.main() == 1
+    assert drivers == [
+        "scripts.audit_virtual_account",
+        "scripts.audit_conversation",
+        "scripts.challenge_handoffs",
+        "scripts.virtual_routes",
+        "scripts.audit_provider",
+    ]
+    checks = json.loads((out / "summary.json").read_text())["checks"]
+    assert checks["routes"] == "failed_or_incomplete"
+    assert checks["stock-late"] == "missing_reset"
+
+
+def test_joint_graph_and_fences_have_complete_coverage():
+    from scripts.check_conversation import audit as explore
+
+    report = explore()
+    assert report["states"] == 57600
+    assert report["edges"] == 771840
+    assert report["checks"] == 172800
+    assert report["fence_checks"] == 5 * 6**5
+    assert not report["violations"]
+
+
+def test_route_gate_requires_one_success_per_witness():
+    import xml.etree.ElementTree as ET
+
+    from scripts.virtual_routes import witness_results
+
+    xml = ET.Element("testsuite")
+    required = witness_results(xml)
+    assert len(required) == 26 and set(required.values()) == {"missing"}
+    for name in required:
+        ET.SubElement(xml, "testcase", name=name)
+    assert set(witness_results(xml).values()) == {"passed"}
+    ET.SubElement(xml[0], "skipped")
+    ET.SubElement(xml, "testcase", name=xml[1].attrib["name"])
+    assert list(witness_results(xml).values()).count("failed_or_incomplete") == 2

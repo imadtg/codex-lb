@@ -70,6 +70,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _HTTP_BRIDGE_BACKGROUND_CLOSE_TIMEOUT_SECONDS,
     _active_http_bridge_instance_ring,
     _alias_fallback_key,
+    _BridgeUsageCheck,
     _claim_durable_http_bridge_session_for_marker,
     _detach_http_bridge_session_retiring_locked,
     _durable_bridge_lookup_active_owner,
@@ -220,6 +221,7 @@ from app.modules.proxy._service.warmup import (
 from app.modules.proxy._service.warmup import (
     _WarmupUsageSnapshot as _WarmupUsageSnapshot,
 )
+from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.proxy.account_eligibility import ROUTABLE_STATUSES
 from app.modules.proxy.account_eligibility import account_access_token_expires_at as _token_expiry
 from app.modules.proxy.affinity import (
@@ -459,7 +461,10 @@ class _HTTPBridgeMixin(
                 ("local account-neutral recovery", session.account.id),
             )
 
+        usage = _BridgeUsageCheck()
         while True:
+            if usage.pending is not None:
+                await usage.refresh(self._load_balancer, request_model, request_service_tier)
             account_neutral_recovery = is_http_bridge_account_neutral_replay(
                 kind=key.affinity_kind,
                 key=key.affinity_key,
@@ -649,9 +654,11 @@ class _HTTPBridgeMixin(
                 retained_handoff = bool(
                     existing and existing.closed and _http_bridge_session_has_admission_waiter(existing)
                 )
+                checked = usage.matches(existing)
                 reusable = (
                     not force_goal_restart_account_reselection
                     and existing is not None
+                    and not (checked and usage.exhausted)
                     and _http_bridge_session_reusable_for_lookup(
                         session=existing,
                         key=key,
@@ -707,6 +714,12 @@ class _HTTPBridgeMixin(
                     assert existing is not None
                     current_instance = settings.http_responses_session_bridge_instance_id
                     if _durable_bridge_lookup_allows_local_reuse(durable_lookup, current_instance=current_instance):
+                        if checked:
+                            existing.usage_generation = usage.generation
+                        elif not retained_handoff and usage.needs_refresh(
+                            existing, request_model, request_service_tier
+                        ):
+                            continue
                         existing.api_key = api_key
                         existing.request_model = request_model
                         existing.request_service_tier = request_service_tier
@@ -1680,6 +1693,7 @@ class _HTTPBridgeMixin(
         )
         selected_account_lease: AccountLease | None = None
         while True:
+            usage_generation = get_account_selection_cache().generation
             select_kwargs = {
                 "request_id": request_state.request_log_id or request_state.request_id,
                 "kind": "http_bridge",
@@ -1914,6 +1928,7 @@ class _HTTPBridgeMixin(
                     selected_account_lease = None
                 raise
         session = _HTTPBridgeSession(
+            usage_generation=usage_generation,
             key=key,
             headers=connect_headers,
             affinity=_persistent_http_bridge_affinity(affinity),

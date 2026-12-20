@@ -189,7 +189,7 @@ from app.modules.proxy._service.warmup import (
 from app.modules.proxy._service.warmup import (
     _WarmupUsageSnapshot as _WarmupUsageSnapshot,
 )
-from app.modules.proxy.account_cache import is_account_routing_unavailable
+from app.modules.proxy.account_cache import get_account_selection_cache, is_account_routing_unavailable
 from app.modules.proxy.account_eligibility import reauth_account_is_routing_blocked
 from app.modules.proxy.affinity import (
     _AffinityPolicy,
@@ -225,7 +225,7 @@ from app.modules.proxy.ring_membership import (
 from app.modules.proxy.selection_errors import selection_failure_response
 
 if TYPE_CHECKING:
-    from app.modules.proxy.load_balancer import AccountLease
+    from app.modules.proxy.load_balancer import AccountLease, LoadBalancer
 
 logger = logging.getLogger("app.modules.proxy.service")
 _TASK_CANCEL_TIMEOUT_SECONDS = 1.0
@@ -5348,3 +5348,40 @@ for _helper_name in (
     globals()[_helper_name] = _patchable_helper(_helper_name, globals()[_helper_name])
 
 del _helper_name
+
+
+@dataclass(slots=True)
+class _BridgeUsageCheck:
+    """A read made outside the registry lock applies only to that same owner and socket."""
+
+    pending: _HTTPBridgeSession | None = None
+    checked: _HTTPBridgeSession | None = None
+    owner: str | None = None
+    generation: int = -1
+    exhausted: bool = False
+
+    async def refresh(self, balancer: LoadBalancer, model: str | None, tier: str | None) -> None:
+        if self.pending is None:
+            return
+        self.checked, self.pending = self.pending, None
+        self.owner = self.checked.account.id
+        self.generation = get_account_selection_cache().generation
+        self.exhausted = await balancer.bridge_owner_exhausted(self.owner, model=model, service_tier=tier)
+
+    def matches(self, session: _HTTPBridgeSession | None) -> bool:
+        return (
+            session is not None
+            and session is self.checked
+            and session.account.id == self.owner
+            and self.generation == get_account_selection_cache().generation
+        )
+
+    def needs_refresh(self, session: _HTTPBridgeSession, model: str | None, tier: str | None) -> bool:
+        if (
+            session.usage_generation == get_account_selection_cache().generation
+            and session.request_model == model
+            and session.request_service_tier == tier
+        ):
+            return False
+        self.pending = session
+        return True

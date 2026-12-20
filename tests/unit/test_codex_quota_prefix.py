@@ -48,3 +48,75 @@ async def test_quota_prefix_is_bounded_and_keeps_every_event(middle, terminal_id
     if not expected and terminal_id == "r":
         assert reads == blocks[:-1]
     assert [block async for block in stream] == blocks
+
+
+@pytest.mark.parametrize(
+    ("native", "heartbeat", "budget", "expected"),
+    [(True, 10, 6, [2, 4]), (True, 5, 10, [2, 3]), (True, 0, 10, [2]), (False, 10, 10, [2])],
+)
+async def test_silent_probe_uses_one_read_until_budget_or_heartbeat(monkeypatch, native, heartbeat, budget, expected):
+    from types import SimpleNamespace
+
+    from app.core.clock import RealClock, RealScheduler
+    from app.modules.proxy import api
+
+    waits = []
+    reads = set()
+
+    async def wait(tasks, *, timeout):
+        waits.append(timeout)
+        reads.update(tasks)
+        return set(), tasks
+
+    async def source():
+        yield "first"
+        yield "second"
+
+    scheduler = RealScheduler()
+    monkeypatch.setattr(scheduler, "wait", wait)
+    monkeypatch.setattr(
+        api,
+        "with_dashboard_overrides",
+        lambda settings: SimpleNamespace(sse_keepalive_interval_seconds=heartbeat, proxy_request_budget_seconds=budget),
+    )
+    clock = RealClock()
+    monkeypatch.setattr(clock, "monotonic", lambda: sum(waits))
+    stream, error = await _probe_stream_startup_error(
+        source(), timeout_seconds=2, codex_reset_headers={} if native else None, scheduler=scheduler, clock=clock
+    )
+    assert [block async for block in stream] == ["first", "second"]
+    assert not error and waits == expected and len(reads) == 1
+
+
+async def test_cancel_during_silent_probe_releases_original_read(monkeypatch):
+    import asyncio
+
+    from app.core.clock import RealScheduler
+
+    entered, closed = asyncio.Event(), asyncio.Event()
+    waits = []
+
+    async def source():
+        try:
+            await asyncio.Event().wait()
+            yield "unreachable"
+        finally:
+            closed.set()
+
+    async def wait(tasks, *, timeout):
+        waits.append(timeout)
+        if len(waits) == 1:
+            return set(), tasks
+        entered.set()
+        return await asyncio.wait(tasks)
+
+    scheduler = RealScheduler()
+    monkeypatch.setattr(scheduler, "wait", wait)
+    probe = asyncio.create_task(
+        _probe_stream_startup_error(source(), codex_reset_headers={}, timeout_seconds=0.01, scheduler=scheduler)
+    )
+    await asyncio.wait_for(entered.wait(), 3)
+    probe.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await probe
+    assert closed.is_set()

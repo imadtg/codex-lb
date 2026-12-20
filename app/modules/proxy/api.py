@@ -8504,6 +8504,7 @@ async def _probe_stream_startup_error(
 ) -> tuple[AsyncIterator[str], ProxyResponseError | OpenAIErrorEnvelopeModel | None]:
     if timeout_seconds is None:
         timeout_seconds = _STREAM_STARTUP_ERROR_PROBE_SECONDS
+    started = clock.monotonic()
     first_task = _create_first_stream_probe_task(stream, scheduler=scheduler)
     probe_done = await _wait_for_first_stream_probe(
         first_task,
@@ -8513,6 +8514,18 @@ async def _probe_stream_startup_error(
         scheduler=scheduler,
         clock=clock,
     )
+    # Committing 200 on silence converts a later initial 429 into an SSE
+    # failure. Stock Codex only learns the reset from the HTTP response.
+    # Keep the original read until data or the first heartbeat is due. Never
+    # extend the lookahead after creation or the forwarded cleanup handoff.
+    if not probe_done and codex_reset_headers is not None and service_cleanup_ready_event is None:
+        settings = with_dashboard_overrides(get_settings())
+        heartbeat = min(settings.sse_keepalive_interval_seconds, settings.proxy_request_budget_seconds)
+        remaining = started + heartbeat - clock.monotonic()
+        if remaining > 0:
+            probe_done = await _wait_for_first_stream_probe(
+                first_task, timeout_seconds=remaining, capacity_wait_event=None, scheduler=scheduler, clock=clock
+            )
     if service_cleanup_ready_event is not None:
         buffered_before_cleanup_ready: list[str] = []
         handoff_deadline = clock.monotonic() + timeout_seconds

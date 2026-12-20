@@ -345,7 +345,19 @@ async def test_compacted_history_replay_guards(async_client, monkeypatch, case):
 
 
 @pytest.mark.parametrize(
-    "case", ["historical", "current", "runtime", "wire", "changed-call", "blank-only", "bound-part", "changed-prefix"]
+    "case",
+    [
+        "historical",
+        "current",
+        "runtime",
+        "wire",
+        "long-originator",
+        "long-unknown",
+        "changed-call",
+        "blank-only",
+        "bound-part",
+        "changed-prefix",
+    ],
 )
 async def test_native_split_tool_result_on_owner_loss(async_client, app_instance, monkeypatch, case):
     first = _ClosingInterruptedCustomToolUpstreamWebSocket()
@@ -366,11 +378,28 @@ async def test_native_split_tool_result_on_owner_loss(async_client, app_instance
             ]
         )
 
+    controls = {}
+    if case.startswith("long-"):
+        # A compacted conversation with 420 stored items, then reasoning, call and result.
+        history.insert(1, {"type": "compaction", "encrypted_content": "summary"})
+        for i in range(104):
+            history.extend(
+                [
+                    {"type": "reasoning", "encrypted_content": "opaque"},
+                    {"type": "function_call", "name": "read", "arguments": "{}", "call_id": f"old_{i}"},
+                    {"type": "function_call_output", "call_id": f"old_{i}", "output": "receipt"},
+                    {"role": "user", "content": "Continue"},
+                ]
+            )
+        controls = {"client_metadata": {"originator": "T3 Code", "thread_id": "split-thread"}}
+        if case == "long-unknown":
+            controls["client_metadata"]["opaque_owner"] = "private"
+
     async def send(items):
         return await async_client.post(
             NATIVE,
             headers=headers,
-            json={"model": "gpt-6.3-astra", "instructions": "Continue.", "input": items, "stream": True},
+            json={"model": "gpt-6.3-astra", "instructions": "Continue.", "input": items, "stream": True, **controls},
         )
 
     prior = await send(history)
@@ -400,6 +429,9 @@ async def test_native_split_tool_result_on_owner_loss(async_client, app_instance
         "output": "done" if case == "historical" else parts,
     }
     items = [*history, call, result]
+    if case.startswith("long-"):
+        items.insert(-2, {"type": "reasoning", "encrypted_content": "private"})
+        assert len(items) == 423
     if case == "wire":
         result["id"] = "out_1"
         items.append(
@@ -427,7 +459,7 @@ async def test_native_split_tool_result_on_owner_loss(async_client, app_instance
             ]
         )
     response = await send(items)
-    if case in ("changed-call", "blank-only", "bound-part", "changed-prefix"):
+    if case in ("changed-call", "blank-only", "bound-part", "changed-prefix", "long-unknown"):
         assert response.status_code in (502, 503)
         assert not fresh.sent_text
         return

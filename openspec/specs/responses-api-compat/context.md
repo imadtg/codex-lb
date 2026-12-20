@@ -830,3 +830,13 @@ The [paired experiment](../../../docs/continuity-lab.md#does-a-reminder-help) fo
 ## Exhaustion on a subsequent request
 
 A new selection may include accounts with expired credentials alongside accounts at their usage limit. Use the same credential check for admission and quota classification. This keeps the reset available even when a screenshot moves the retry from the bridge to the HTTP path. A usable access token with a refresh warning still counts.
+
+## Virtual account verification
+
+The selector model predicts permitted dispatches and measured recovery by advancing time. Warm sockets, persisted ownership, transport changes and the T3 scheduler have separate observable checks. Keep an unsuccessful client outcome visible even if the selector or a launcher passes. The [verification guide](../../../docs/virtual-account.md) records domain boundaries, repeatable commands and provider assumptions.
+
+### Verifying a pooled conversation
+
+Socket affinity can outlive an account's measured availability. Recheck refreshed usage before reuse, outside the session lock. Temporary routing exclusions do not restrict the pool a key is authorized to use. An input prefix proves nothing about whether the next answer was already included in a cached response. Prefer the complete verified history when reply signatures are missing. Keep strong ownership and action fences in place.
+
+Repeated silent timeouts retire a socket. Only explicit poison evidence can establish that the anchor itself failed. For a fresh native history, independently verify a complete exchange or compaction and the absence of outstanding tools. The native client label adds no proof. A silent HTTP startup can still carry a measured 429 until the first keepalive is due. Once streaming starts, never replay accepted work to regain HTTP headers. See the [virtual account checks](../../../docs/virtual-account.md) for the separate client and proxy boundaries.

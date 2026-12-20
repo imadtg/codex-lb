@@ -47,3 +47,7 @@ Use `--sessions` for the separate ten-case `sessions-v1` workload. Replay one wi
 - Two accounts reject an initial request before acceptance. The benchmark checks the pooled 429 and each account's stored deadline, advances simulated time to 30 seconds before the first reset and then one second after it, and verifies that only the recovered account receives the retry. Both account orders run with and without full usage measurements. The pre-reset check stays outside the selector's ten-second sticky grace period. Without usage measurements, a later selection miss can return `no_accounts` because a local cooldown can look like quota exhaustion.
 
 A missing transition cannot pass. The reported latency includes the fixture work and excludes the simulated jump in wall time.
+
+## Virtual account checks
+
+Use the [virtual account verification guide](virtual-account.md) for exhaustive eligibility checks, generated post-failure requests, mutation and historical challenges, stock T3 scheduling and expiring provider evidence. These checks score separate guarantees.

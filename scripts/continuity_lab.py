@@ -60,6 +60,7 @@ class Provider:
     reset_header: str | None = None
     serial: int = 0
     expired: set[str] = field(default_factory=set)
+    unique_replies: bool = False
 
     def attempt(self, account: str, body: Body, lite: bool) -> Reply:
         self.attempts.append((account, body, lite))
@@ -110,7 +111,7 @@ class Provider:
             "type": "message",
             "role": "assistant",
             "phase": "final_answer",
-            "content": [{"type": "output_text", "text": "OK"}],
+            "content": [{"type": "output_text", "text": f"receipt {self.serial}" if self.unique_replies else "OK"}],
         }
         if self.step == "web":
             output["content"] = [{"type": "output_text", "text": "Archive checksum 1234"}]

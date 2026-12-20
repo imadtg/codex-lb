@@ -1,0 +1,116 @@
+"""Run the packaged T3 server and its own Codex driver in a disposable home."""
+
+import json
+import os
+import signal
+import socket
+import sqlite3
+import subprocess
+import time
+from contextlib import closing
+from pathlib import Path
+
+
+def stock_t3(relay, tmp, case):
+    exe = os.environ["LAB_SERVER"]
+    project = tmp / "project"
+    project.mkdir()
+    base = tmp / "server"
+    home = tmp / ".codex"
+    home.mkdir()
+    (home / "config.toml").write_text(f"""model_provider="lab"
+model="gpt-6-luna"
+[model_providers.lab]
+name="lab"
+base_url="http://127.0.0.1:{relay.server_port}/backend-api/codex"
+wire_api="responses"
+supports_websockets=false
+requires_openai_auth=false
+[model_providers.lab.auth]
+command="/usr/bin/echo"
+args=["fake"]
+""")
+    env = dict(
+        HOME=str(tmp),
+        T3CODE_HOME=str(base),
+        CODEX_HOME=str(home),
+        PATH=f"{Path(os.environ['LAB_CODEX']).parent}:/usr/bin:/bin",
+        LANG="C.UTF-8",
+        TZ="UTC",
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    state = base / "userdata"
+    if case == "stock-schedule":
+        state.mkdir(parents=True)
+        (state / "settings.json").write_text(json.dumps({"autoResumeLimitedThreads": True}))
+
+    def cli(*args, expected=0):
+        result = subprocess.run(
+            [exe, *args, "--base-dir", str(base)], cwd=project, env=env, timeout=90, capture_output=True, text=True
+        )
+        assert result.returncode == expected, (args[0:2], result.returncode, result.stderr[:300], result.stdout[:300])
+        return result.stdout
+
+    proc = subprocess.Popen(
+        [exe, "serve", "--base-dir", str(base), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+        cwd=project,
+        env=env,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while not (state / "server-runtime.json").exists():
+            assert proc.poll() is None and time.monotonic() < deadline, "T3 failed to start"
+            time.sleep(0.1)
+        cli("project", "add", str(project))
+        turn = json.loads(
+            cli(
+                "thread",
+                "start",
+                str(project),
+                "Say OK.",
+                "--title",
+                "Benchmark",
+                "--provider",
+                "codex",
+                "--model",
+                "gpt-6-luna",
+                "--wait",
+                "--json",
+            )
+        )
+        tid = turn["threadId"]
+        cli("thread", "send", tid, "Say OK again.", "--wait", "--json", expected=1)
+        with closing(sqlite3.connect((state / "statev2.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute(
+                "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=?", (tid,)
+            )
+            failures = [item["failure"] for (text,) in rows if "failure" in (item := json.loads(text))]
+            (failure,) = failures
+            observed_ms = int(time.time() * 1000)
+            if case == "stock-schedule":
+                assert failure.get("resetAt")
+                deadline = time.monotonic() + 105
+                while time.monotonic() < deadline:
+                    runs = db.execute(
+                        "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal",
+                        (tid,),
+                    ).fetchall()
+                    statuses = [json.loads(r[0])["status"] for r in runs]
+                    if len(statuses) >= 3 and statuses[-1] not in ("running", "queued", "starting"):
+                        break
+                    time.sleep(0.4)
+                assert statuses == ["completed", "failed", "completed"]
+            return failure, observed_ms
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(8)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()

@@ -26,12 +26,14 @@ from app.core.balancer import (
     ResetPreferenceWindow,
     RoutingCostsByAccount,
     RoutingStrategy,
+    SelectionResult,
     TrafficClass,
     evaluate_health_tier,
     handle_permanent_failure,
     handle_quota_exceeded,
     handle_rate_limit,
     plausible_rate_limit_reset_at,
+    pool_usage_exhaustion,
 )
 from app.core.balancer import select_account as select_account
 from app.core.balancer.types import UpstreamError
@@ -114,9 +116,12 @@ from app.modules.proxy._load_balancer.quota_selection import (
 )
 from app.modules.proxy._load_balancer.sticky_selection import (
     _STICKY_EXISTING_UNSET,
+    CONTINUITY_OWNER_POLICY_CONFLICT,
+    CONTINUITY_OWNER_UNAVAILABLE,
     SelectionInputsProtocol,
     StickySelectionRequest,
     _clone_account,
+    _required_continuity_owner_failure,
     _StickySelectionOutcome,
     lookup_initial_sticky_owners,
     prepare_selection_states,
@@ -208,8 +213,6 @@ NO_ADDITIONAL_QUOTA_ELIGIBLE_ACCOUNTS = "no_additional_quota_eligible_accounts"
 _ROUTING_POLICY_NORMAL = "normal"
 _ACCOUNT_ROUTING_POLICIES = frozenset({_ROUTING_POLICY_NORMAL, ROUTING_POLICY_BURN_FIRST, ROUTING_POLICY_PRESERVE})
 _ADDITIONAL_QUOTA_ROUTING_POLICIES = _ACCOUNT_ROUTING_POLICIES | frozenset({"inherit"})
-CONTINUITY_OWNER_UNAVAILABLE = "continuity_owner_unavailable"
-CONTINUITY_OWNER_POLICY_CONFLICT = "continuity_owner_policy_conflict"
 SECURITY_WORK_AUTHORIZED_ACCOUNTS_EXHAUSTED = "security_work_authorized_accounts_exhausted"
 _AMBIGUOUS_CONVERSATION_OWNER_CODE = "conversation_owner_unavailable"
 _AMBIGUOUS_CONVERSATION_OWNER_MESSAGE = "Conversation owner cannot be determined from the eligible account pool"
@@ -309,26 +312,6 @@ def _security_work_excluded_selection_inputs(selection_inputs: _SelectionInputs)
         error_message="All accounts marked as authorized for security work were excluded",
         error_code=SECURITY_WORK_AUTHORIZED_ACCOUNTS_EXHAUSTED,
     )
-
-
-def _required_continuity_owner_failure(
-    selection_inputs: _SelectionInputs,
-    *,
-    required_account_id: str,
-) -> tuple[str, str] | None:
-    if selection_inputs.error_code is not None:
-        return None
-    eligible_ids = {account.id for account in selection_inputs.effective_continuity_owner_candidates} | {
-        account.id for account in selection_inputs.accounts
-    }
-    if required_account_id in eligible_ids:
-        return None
-    runtime_accounts = (
-        selection_inputs.accounts if selection_inputs.runtime_accounts is None else selection_inputs.runtime_accounts
-    )
-    if required_account_id not in {account.id for account in runtime_accounts}:
-        return CONTINUITY_OWNER_UNAVAILABLE, "Required continuity owner account no longer exists"
-    return CONTINUITY_OWNER_POLICY_CONFLICT, "Required continuity owner is outside the eligible account policy"
 
 
 SelectionInputs = _SelectionInputs
@@ -621,6 +604,46 @@ class LoadBalancer:
             ),
         )
 
+    async def _usage_snapshot(
+        self,
+        inputs: _SelectionInputs,
+        now: float,
+        tunables: RoutingTunables,
+        model: str | None,
+        soft_drain_enabled: bool | None = None,
+    ) -> list[AccountState]:
+        async with self._runtime_lock:
+            states, _ = _build_states(
+                accounts=inputs.accounts,
+                latest_primary=inputs.latest_primary,
+                latest_secondary=inputs.latest_secondary,
+                latest_monthly=inputs.latest_monthly,
+                standard_latest_primary=inputs.standard_latest_primary,
+                standard_latest_secondary=inputs.standard_latest_secondary,
+                runtime=self.account_runtime_snapshot(routing_tunables=tunables),
+                now=now,
+                routing_policy_override=inputs.routing_policy_override,
+                ignore_standard_quota_account_ids=inputs.ignore_standard_quota_account_ids,
+                encryptor=self._encryptor,
+                routing_tunables=tunables,
+                model=model,
+                soft_drain_enabled=soft_drain_enabled,
+                log_weight_transitions=False,
+            )
+        return states
+
+    async def _confirmed_exhaustion(self, inputs: _SelectionInputs, *, model: str | None) -> SelectionResult | None:
+        """Observe the authorized pool without reserving a lease or changing routing state."""
+        if inputs.ignore_standard_quota_status or not inputs.accounts:
+            return None
+        now = self._clock.time()
+        states = await self._usage_snapshot(inputs, now, effective_routing_tunables(), model)
+        return pool_usage_exhaustion(states, current=now)
+
+    async def bridge_owner_exhausted(self, account_id: str, *, model: str | None, service_tier: str | None) -> bool:
+        inputs = await self._load_selection_inputs(model=model, service_tier=service_tier, account_ids=(account_id,))
+        return await self._confirmed_exhaustion(inputs, model=model) is not None
+
     async def _evaluate_weekly_first_selection_inputs(
         self,
         selection_inputs: _SelectionInputs,
@@ -637,25 +660,7 @@ class LoadBalancer:
         traffic_class: TrafficClass,
     ) -> tuple[_SelectionInputs, bool]:
         now = self._clock.time()
-        async with self._runtime_lock:
-            runtime_snapshot = self.account_runtime_snapshot(routing_tunables=tunables)
-            probe_states, _ = _build_states(
-                accounts=selection_inputs.accounts,
-                latest_primary=selection_inputs.latest_primary,
-                latest_secondary=selection_inputs.latest_secondary,
-                latest_monthly=selection_inputs.latest_monthly,
-                standard_latest_primary=selection_inputs.standard_latest_primary,
-                standard_latest_secondary=selection_inputs.standard_latest_secondary,
-                runtime=runtime_snapshot,
-                now=now,
-                routing_policy_override=selection_inputs.routing_policy_override,
-                ignore_standard_quota_account_ids=selection_inputs.ignore_standard_quota_account_ids,
-                encryptor=self._encryptor,
-                routing_tunables=tunables,
-                soft_drain_enabled=soft_drain_enabled,
-                model=model,
-                log_weight_transitions=False,
-            )
+        probe_states = await self._usage_snapshot(selection_inputs, now, tunables, model, soft_drain_enabled)
         candidates, weekly_quota = discovery.evaluate(
             selection_inputs.accounts,
             effective_standard_windows(
@@ -757,8 +762,11 @@ class LoadBalancer:
         initial_sticky_owner_lookup = owner_lookups.initial_sticky_owner_lookup
 
         weekly_quota_discovery = WeeklyQuotaDiscovery(scheduler=self._scheduler)
+        before_exclusions: _SelectionInputs | None = None
 
         async def load_unresolved_selection_inputs() -> _SelectionInputs:
+            nonlocal before_exclusions
+            before_exclusions = None
             weekly_quota_discovery.reset_candidates()
             selection_inputs = await self._load_selection_inputs(
                 model=model,
@@ -850,6 +858,9 @@ class LoadBalancer:
                         selection_inputs, error_message="No confirmed subscription quota or eligible purchased credits"
                     )
             if excluded_ids and selection_inputs.accounts:
+                # Routing exclusions are temporary. Retain only the already model-,
+                # key- and security-scoped pool as evidence for a pooled deadline.
+                before_exclusions = selection_inputs
                 filtered_accounts = [account for account in selection_inputs.accounts if account.id not in excluded_ids]
                 if require_security_work_authorized and not filtered_accounts:
                     return _security_work_excluded_selection_inputs(selection_inputs)
@@ -1123,6 +1134,17 @@ class LoadBalancer:
                 and (selection_inputs.accounts or selection_inputs.error_code is not None)
             ):
                 set_normal()
+            if (
+                before_exclusions is not None
+                and not owner_restricted_selection
+                and required_account_id is None
+                and allow_usage_exhaustion_error
+                and selection_error_code == "usage_limit_reached"
+            ):
+                exhaustion = await self._confirmed_exhaustion(before_exclusions, model=model)
+                if exhaustion is not None:
+                    selection_resets_at = exhaustion.resets_at
+                    error_message = exhaustion.error_message
             return failed(
                 selection_error_code,
                 error_message,

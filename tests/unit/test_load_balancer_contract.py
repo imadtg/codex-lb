@@ -1264,3 +1264,26 @@ def test_weekly_first_budget_safe_forwards_virtual_clock_and_hard_owner_pool() -
         now=virtual_now,
     )
     assert paused_result.account is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["all", "key", "security", "owner"])
+async def test_exhaustion_deadline_only_includes_authorized_capacity(selection_cache, scope):
+    early = _account("early")
+    late = _account("late", security_work_authorized=True)
+    primary = {a.id: _usage_row(i, a.id, window="primary", used_percent=100.0) for i, a in enumerate([early, late], 1)}
+    primary["early"].reset_at = int(datetime.now(UTC).timestamp()) + 3600
+    for account in (early, late):
+        account.status = AccountStatus.RATE_LIMITED
+        account.reset_at = primary[account.id].reset_at
+    balancer, *_ = _balancer([early, late], selection_cache, primary=primary)
+    result = await balancer.select_account(
+        exclude_account_ids={early.id},
+        account_ids={late.id} if scope == "key" else None,
+        require_security_work_authorized=scope == "security",
+        required_account_id=late.id if scope == "owner" else None,
+        required_continuity_owner=scope == "owner",
+    )
+    assert result.account is None
+    assert result.error_code == "usage_limit_reached"
+    assert result.resets_at == primary["early" if scope == "all" else "late"].reset_at

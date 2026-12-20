@@ -87,6 +87,7 @@ def trial(accounts: list[Credential], model: str, version: str, case: str, sourc
         owner = send(source, history, tools=[LOOKUP], tool_choice="none")
         report("same", owner, code)
         chain = [*history, *port._without_ids(owner["output"]), user("Repeat the same receipt.")]
+        report("chain_same", send(source, chain, tools=[LOOKUP], tool_choice="none"), code)
         for arm, items in [("other", history), ("chain", chain), ("orphan", [result])]:
             report(arm, send(target, items, tools=[LOOKUP], tool_choice="none"), code)
         return

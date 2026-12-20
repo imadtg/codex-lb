@@ -203,3 +203,21 @@ def test_timeline_bounds_and_redacts_failed_selection(caplog):
     event = parse_event(line + " prompt=private")
     assert event and event["outcome"] == "unavailable" and event["excluded"] == "1"
     assert "private" not in json.dumps(event)
+
+
+def test_native_rejection_reasons_do_not_include_operator_data():
+    from app.modules.proxy.replay_safety import codex_projection_rejection_reason
+
+    assert codex_projection_rejection_reason({"client_metadata": {"private": "unknown"}}) == "client_metadata"
+    assert codex_projection_rejection_reason({"tools": [{"type": "private"}]}) == "tool_declarations"
+    assert (
+        codex_projection_rejection_reason({"input": [{"type": "additional_tools", "tools": [{"type": "private"}]}]})
+        == "tool_declarations"
+    )
+    assert (
+        codex_projection_rejection_reason(
+            {"input": [{"internal_chat_message_metadata_passthrough": {"private": "opaque"}}]}
+        )
+        == "input_metadata"
+    )
+    assert codex_projection_rejection_reason({"input": [message()]}) == "projection_rejected"

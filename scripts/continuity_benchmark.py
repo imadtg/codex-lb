@@ -177,7 +177,7 @@ async def measure(plan: tuple[str, ...], provider: Meter, send: Callable[[Body],
     )
 
 
-def run_bridge(plans: Plans, revision: str) -> dict[str, Body]:
+def run_bridge(plans: Plans, revision: str, *, prepare: Callable[[Path], None] | None = None) -> dict[str, Body]:
     """Use a disposable snapshot of a trusted revision or the local checkout."""
     with tempfile.TemporaryDirectory(prefix="lb-benchmark-") as directory:
         root = Path(directory)
@@ -191,6 +191,8 @@ def run_bridge(plans: Plans, revision: str) -> dict[str, Body]:
         else:
             with tarfile.open(fileobj=io.BytesIO(git("archive", revision, "app", "config"))) as archive:
                 archive.extractall(root, filter="data")
+        if prepare:
+            prepare(root)
         shutil.copy2(ROOT / "pyproject.toml", root)
         shutil.copytree(ROOT / "tests", root / "tests", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (root / "scripts").mkdir()
