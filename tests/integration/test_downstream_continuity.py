@@ -33,7 +33,10 @@ from tests.integration.test_http_responses_bridge import (
     _FakeUpstreamMessage,
     _import_account,
     _install_bridge_settings,
+    _install_proxy_settings,
     _InterruptedCustomToolUpstreamWebSocket,
+    _make_app_settings,
+    _make_dashboard_settings,
     _promotion_history,
 )
 from tests.integration.test_proxy_transient_retry import _extract_events, _sse_event, _success_sse_event
@@ -169,18 +172,6 @@ async def test_dead_anchor(async_client, app_instance, monkeypatch, explicit):
     replay = json.loads(fresh.sent_text[0])
     assert "previous_response_id" not in replay
     assert replay["input"] == history
-
-
-async def test_completed_output_sent_once(async_client, monkeypatch):
-    socket = _FakeBridgeUpstreamWebSocket()
-    await _install(async_client, monkeypatch, [socket], "dedup")
-    prefix = [{"role": "user", "content": "Hello."}]
-    prior = _completed(await _post(async_client, prefix))
-    next_turn = {"role": "user", "content": "Next."}
-    _completed(await _post(async_client, [*prefix, *prior["output"], next_turn]))
-    sent = json.loads(socket.sent_text[1])
-    assert sent["previous_response_id"] == prior["id"]
-    assert sent["input"] == [next_turn]
 
 
 async def test_retiring_bridge_reports_failure(async_client, app_instance, monkeypatch):
@@ -654,7 +645,7 @@ async def test_internal_branch_after_owner_loss(async_client, app_instance, monk
             assert "bridge_continuity_persistence_failed" in response.text
 
 
-@pytest.mark.parametrize("phase", ["final_answer", "commentary", "no-user"])
+@pytest.mark.parametrize("phase", ["final_answer", "commentary", "no-user", "changed-prefix", "file"])
 async def test_native_model_switch_instructions(async_client, app_instance, monkeypatch, phase):
     first = _ClosingBridgeUpstreamWebSocket("resp_first")
     fresh = _FakeBridgeUpstreamWebSocket("resp_new")
@@ -693,15 +684,18 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     history = [*prefix, result, *updates, {"role": "user", "content": "Continue."}]
     if phase == "no-user":
         history.pop()
+    elif phase == "changed-prefix":
+        history[0] = {"role": "user", "content": "Rewritten"}
+    elif phase == "file":
+        updates[0]["content"] = [{"type": "input_file", "file_id": "file_private"}]
     response = await send("gpt-5.4", history)
     if phase != "final_answer":
-        assert response.status_code in (502, 503) and not fresh.sent_text
+        assert response.status_code in ((400, 404, 502, 503) if phase == "file" else (502, 503)) and not fresh.sent_text
         return
     assert _completed(response)["id"] == "resp_new_1"
     wire = json.loads(fresh.sent_text[0])
-    # The Responses parser lifts plain developer messages into instructions.
-    assert wire["instructions"].splitlines() == ["Continue.", *changes]
-    assert wire["input"] == [*prefix, result, history[-1]] and "previous_response_id" not in wire
+    assert wire["instructions"] == "Continue."
+    assert wire["input"] == history and "previous_response_id" not in wire
 
 
 @pytest.mark.parametrize("route", [NATIVE, "/v1/responses"])
@@ -1005,6 +999,13 @@ def test_direct_socket_quota(app_instance, monkeypatch, route, case):
 async def test_native_image_then_bridged_tool_result(async_client, monkeypatch, case):
     bridge = _FakeBridgeUpstreamWebSocket("resp_tool")
     owner, spare, connected = await _install(async_client, monkeypatch, [bridge], "imagefollow")
+    # Exercise the supported bypass rollback. Bounded PNGs now stay
+    # on the bridge by default, covered by test_http_bridge_inline_images.
+    _install_proxy_settings(
+        monkeypatch,
+        app_settings=_make_app_settings(enabled=True, inline_images_enabled=False),
+        dashboard_settings=_make_dashboard_settings(),
+    )
     calls = []
     selected = []
     call = {"type": "custom_tool_call", "call_id": "one", "name": "lookup", "input": "item"}

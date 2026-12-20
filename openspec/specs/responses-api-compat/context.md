@@ -528,6 +528,14 @@ authorized account outside the ownership constraint.
 - Post-deploy: monitor `previous_response_not_found` on `/backend-api/codex/responses`; recurring spikes show repeated continuity failures, which may come from malformed client identifiers, server-side invalidation, or connection lifecycle. Clients should perform the documented full-context retry without `previous_response_id`. Investigate socket-lifecycle remediation only when a separate close-reason, reconnect, or transport diagnostic correlates with the failures.
 - Websocket/Codex CLI tier verification runbook: `openspec/specs/responses-api-compat/ops.md`
 
+## Self-contained Codex experimental context replay
+
+Codex 0.153.1 sends inline context with `reasoning.context=all_turns`, local message/tool labels, transcript metadata, correlation IDs, and function/custom tool namespaces. The validator recognizes a closed set of fully supplied items in a temporary projection. The dispatched request keeps the native content and labels.
+
+Context containers authenticate which encrypted tool results came from this proxy for the current key and the recorded source session; history-enabled forks can replay those results after their own session ownership is enforced. HTTP and WebSocket replay classification can project those exact ciphertext parts while keeping encrypted reasoning and unknown stored state account bound. In-memory verification evidence is never accepted from client JSON and is not serialized across replicas or durable restoration.
+
+A complete request containing a notes read can therefore retry on eligible B after a pre-visible quota rejection on A. The source-integrated live CLI check did so, kept notes on their Pro owner and queried both Pro and Plus history. Automated tests also cover this behavior on native WebSocket and HTTP bridging. Appending unknown encrypted reasoning still blocks rotation. Sticky selection, API-key scope, retry limits, file ownership and settlement ordering continue to apply.
+
 
 ## Scheduled retry cleanup races
 
@@ -844,3 +852,7 @@ Repeated silent timeouts retire a socket. Only explicit poison evidence can esta
 ### Diagnosing a stopped handoff
 
 A continuity refusal and an empty account pool can coexist. Deciding whether another account could accept a conversation is independent of checking the authorized pool's measured subscription windows. Only the latter can supply a reset. Keep the original selection reason for diagnostics. A reset says when capacity may return and cannot certify a valid prefix or authorize a dispatch. The [verification guide](../../../docs/virtual-account.md) explains how to exercise both decisions.
+
+## Native replay after the upstream bridge integration
+
+Plain developer messages now remain in input across turns. Preserve their order at a verified model switch. The previous model's input proof can establish transcript completeness without making the previous socket usable. Keep same-attempt event context identity stable through owner epoch changes so a failed in-flight write cannot make a partial spool look complete. See the [virtual account checks](../../../docs/virtual-account.md).

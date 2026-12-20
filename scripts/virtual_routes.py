@@ -24,10 +24,12 @@ def owner_paths():
         for history, session, owner, peer, identity in itertools.product(
             ("exact", "changed"),
             ("warm", "cold"),
-            ("short", "long"),
+            ("short", "long", "clear"),
             ("clear", "short", "long", "unmeasured"),
             ("thread", "token"),
         )
+        # Only a matching live session promises a specific delta on the wire.
+        if owner != "clear" or (history == "exact" and session == "warm")
     }
 
 

@@ -7,6 +7,7 @@ import pytest
 
 from app.modules.proxy.durable_bridge_repository import DurableBridgeOperationEventInput
 from app.modules.proxy.http_bridge_event_batcher import HttpBridgeOperationEventBatcher
+from tests.simulation.virtual_time import VirtualClock
 
 
 class _RecordingWriter:
@@ -265,27 +266,24 @@ async def test_failed_operation_does_not_stall_sibling_backlog_or_become_replaya
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spool_format", ["rows_v1", "chunks_v2"])
-async def test_paced_events_accumulate_until_original_deadline(
-    monkeypatch: pytest.MonkeyPatch, spool_format: str
-) -> None:
+async def test_paced_events_accumulate_until_original_deadline(spool_format: str) -> None:
     writer = _RecordingWriter(expected_batches=1)
+    clock = VirtualClock()
     batcher = HttpBridgeOperationEventBatcher(
-        writer, max_bytes=1024, batch_size=8, flush_interval_seconds=60, spool_format=spool_format
+        writer, clock=clock, max_bytes=1024, batch_size=8, flush_interval_seconds=60, spool_format=spool_format
     )
-    now = 100.0
-    monkeypatch.setattr("app.modules.proxy.http_bridge_event_batcher.monotonic", lambda: now)
     try:
         await _enqueue(batcher, "a", "one")
         for _ in range(10):
             await asyncio.sleep(0)
         assert writer.batches == []
-        now += 45
+        clock.advance(45)
         await _enqueue(batcher, "a", "two")
         await _enqueue(batcher, "b", "later")
         for _ in range(10):
             await asyncio.sleep(0)
         assert writer.batches == []
-        now += 15
+        clock.advance(15)
         # A sibling arrival wakes the scheduler at a's original deadline.
         await _enqueue(batcher, "c", "wake")
         await asyncio.wait_for(writer.drained.wait(), timeout=1)
@@ -335,7 +333,8 @@ async def test_replacement_queue_does_not_inherit_a_ready_batch(spool_format: st
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spool_format", ["rows_v1", "chunks_v2"])
-async def test_cancelled_background_batch_forces_terminal_settlement(spool_format: str) -> None:
+@pytest.mark.parametrize("advance_epoch", [False, True])
+async def test_cancelled_background_batch_forces_terminal_settlement(spool_format: str, advance_epoch: bool) -> None:
     writer = _BlockedWriter(block_batch=1)
     batcher = HttpBridgeOperationEventBatcher(
         writer, max_bytes=1024, batch_size=1, flush_interval_seconds=60, spool_format=spool_format
@@ -343,6 +342,10 @@ async def test_cancelled_background_batch_forces_terminal_settlement(spool_forma
     try:
         await _enqueue(batcher, "a", "lost")
         await asyncio.wait_for(writer.entered.wait(), timeout=1)
+        if advance_epoch:
+            await batcher.advance_session_owner_epoch(
+                session_id="session", instance_id="instance", previous_owner_epoch=1, new_owner_epoch=2
+            )
         await batcher.close()
         result = await batcher.append_terminal_event(
             operation_id="a",

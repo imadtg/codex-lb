@@ -145,7 +145,7 @@ def test_route_gate_requires_one_success_per_witness():
 
     xml = ET.Element("testsuite")
     required = witness_results(xml)
-    assert len(required) == 26 + 2 * 2 * 2 * 4 * 2 and set(required.values()) == {"missing"}
+    assert len(required) == 26 + (2 * 2 * 2 + 1) * 4 * 2 and set(required.values()) == {"missing"}
     for name in required:
         ET.SubElement(xml, "testcase", name=name)
     assert set(witness_results(xml).values()) == {"passed"}

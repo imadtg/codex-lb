@@ -288,15 +288,23 @@ async def test_owner_admission(app_instance, monkeypatch, name):
                 service._http_bridge_turn_state_index.clear()
                 service._http_bridge_previous_response_index.clear()
             await service._close_http_bridge_session(previous, release_durable_session=False)
-        pool = (owner, peer) if original == "lab-a" else (peer, owner)
+        owner_index = 0 if original == "lab-a" else 1
+        pool = (owner, peer) if owner_index == 0 else (peer, owner)
         expected = predict(pool)
         await install(pool, now)
         provider.attempts.clear()
         if history == "changed":
             body["input"][0]["content"] = "rewritten"
-        body["input"].extend(frames[-1]["response"]["output"])
-        body["input"].append({"role": "user", "content": "continue"})
+        prior = frames[-1]["response"]
+        followup = {"role": "user", "content": "continue"}
+        body["input"].extend([*prior["output"], followup])
         status, frames = await send(body)
+        if owner_index in expected.allowed:
+            assert status == 200 and frames[-1]["type"] == "response.completed"
+            ((target, wire, _),) = provider.attempts
+            assert target == original and wire["previous_response_id"] == prior["id"]
+            assert wire["input"] == [followup], "completed output repeated or new input changed"
+            return
         if expected.allowed and history == "exact":
             assert status == 200 and frames[-1]["type"] == "response.completed"
             ((target, wire, _),) = provider.attempts

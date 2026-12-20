@@ -216,7 +216,7 @@ def test_native_search_refuses_unverified_state(records):
         "commentary",
         "pending",
         "answer_in_prefix",
-        "missing_id",
+        "unmarked_answer_with_plain_update",
         "option",
         "file",
         "summary",
@@ -236,8 +236,9 @@ def test_resume_context_cannot_supply_missing_proof(invalid):
         items[1] = COMMENT
     elif invalid == "pending":
         items.insert(2, CALL)
-    elif invalid == "missing_id":
+    elif invalid == "unmarked_answer_with_plain_update":
         del update["id"]
+        del answer["phase"]
     elif invalid == "option":
         search["external_web_access"] = 1
     elif invalid == "file":

@@ -23,6 +23,7 @@ from app.core.clients.proxy import (  # noqa: F401
     _client_metadata_uses_responses_lite,
     _inline_content_images,
     _inline_input_image_urls,
+    _response_create_too_large_error_envelope,
     _ws_transport_payload_budget_bytes,
     filter_inbound_headers,
     is_confirmed_pre_dispatch_transport_error,
@@ -78,6 +79,10 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _HTTP_BRIDGE_COOLDOWN_SUPPRESSION_ATTR,
     _HTTP_BRIDGE_EVENTLESS_COOLDOWN_MESSAGE,
     _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
+    _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
+    _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
+    _HTTP_BRIDGE_INLINE_IMAGE_MAX_DECODED_BYTES,
+    _HTTP_BRIDGE_INLINE_IMAGE_UNSUPPORTED,
     _HTTP_BRIDGE_LOCAL_RESET_MESSAGE,
     _HTTP_BRIDGE_OWNER_BOUND_RESEND_ATTR,
     _HTTP_BRIDGE_PRE_SUBMIT_FAILURE_ATTR,
@@ -88,13 +93,17 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _detach_http_bridge_session_retiring_locked,
     _effective_http_bridge_idle_ttl_seconds,
     _http_bridge_abandonment_may_settle_circuit,
+    _http_bridge_ambiguous_image_warning,
     _http_bridge_continuity_bound_without_safe_replay,
     _http_bridge_durable_lookup_allows_turn_state_takeover,
     _http_bridge_error_code,
     _http_bridge_eventless_budget_seconds,
+    _http_bridge_eventless_cooldown_message,
     _http_bridge_eventless_max_keepalive_count,
     _http_bridge_eventless_timeout_message,
     _http_bridge_idle_replay_has_progress,
+    _http_bridge_image_request_max_frame_bytes,
+    _http_bridge_image_send_is_ambiguous,
     _http_bridge_is_context_overflow_error,
     _http_bridge_is_continuity_owner_policy_conflict,
     _http_bridge_is_explicit_previous_response_rejection,
@@ -119,6 +128,9 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_should_rollover_after_context_overflow,
     _http_bridge_turn_state_alias_key,
     _http_bridge_turn_state_anchor_for_owner_failure,
+    _HTTPBridgeInlineImageAdmission,
+    _inline_image_too_large_error_envelope,
+    _inline_input_image_request_admission,
     _is_missing_durable_bridge_table_error,
     _log_http_bridge_event,
     _make_http_bridge_session_header_fallback_key,
@@ -208,6 +220,7 @@ from app.modules.proxy._service.support import (
     _WEBSOCKET_FULL_REPLAY_WAIT_POLL_SECONDS,  # noqa: F401
     _account_capacity_wait_payload,
     _account_selection_recovery_sleep_seconds_from_message,
+    _call_with_supported_optional_kwargs,
     _DeferredAccountBackoffLifecycle,
     _DeferredAccountBackoffTracker,
     _event_type_from_payload,
@@ -1489,7 +1502,47 @@ class _HTTPBridgeStreamingMixin:
             require_forwarded_file_owner=forwarded_request,
         )
         ws_payload_budget_bytes = _ws_transport_payload_budget_bytes()
-        if runtime_config.enabled and payload_size_estimate_bytes > ws_payload_budget_bytes:
+        image_request = _responses_request_contains_input_image(payload)
+        image_generation_request = _responses_request_uses_image_generation(payload)
+        # Inline-image bridge contract (default ON; see the
+        # allow-bounded-inline-images-on-bridge openspec change): the blanket
+        # image bypass below frees bridge pending slots (#903) but also costs
+        # every image-bearing thread its bridge connection and cache reuse.
+        # By default a request whose EVERY input_image part is an inline
+        # data:image/(jpeg|png|webp);base64 URL within the per-image decoded
+        # budget keeps using the bridge. Admission is fail-closed for shapes:
+        # any external URL, file_id/sediment shape, malformed part — nested
+        # anywhere or mixed with admissible images — and every
+        # image_generation request keep the bypass below, as does every image
+        # request under the explicit ``false`` rollback. The verdict is
+        # computed BEFORE the payload-size bypass, because size alone must
+        # never select the bypass: a shape-admissible request with an
+        # over-budget image flows to the explicit payload_too_large gate
+        # below (after the pin and transport-health gates) instead of
+        # silently rerouting to raw HTTP.
+        # Image-ness gates first: a text request must never read the
+        # inline-image config fields, so a runtime config that predates the
+        # feature still serves text traffic unchanged.
+        inline_image_admission = (
+            _inline_input_image_request_admission(payload)
+            if image_request
+            and not image_generation_request
+            and runtime_config.enabled
+            and runtime_config.inline_images_enabled
+            else _HTTPBridgeInlineImageAdmission(_HTTP_BRIDGE_INLINE_IMAGE_UNSUPPORTED, 0)
+        )
+        inline_image_request_admitted = inline_image_admission.verdict == _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED
+        # Both legal and oversized inline shapes belong to the image budget
+        # contract. A stock size bypass must not hide the later explicit 400.
+        inline_image_shape_supported = inline_image_admission.verdict in (
+            _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
+            _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
+        )
+        if (
+            runtime_config.enabled
+            and not inline_image_shape_supported
+            and payload_size_estimate_bytes > ws_payload_budget_bytes
+        ):
             record_http_bridge_routing(stage="bypass", reason="payload_size")
             logger.info(
                 "stream_responses bypassing http bridge for large payload size=%s budget=%s request_id=%s",
@@ -1498,24 +1551,46 @@ class _HTTPBridgeStreamingMixin:
                 request_id,
             )
             runtime_config = dataclasses.replace(runtime_config, enabled=False)
-        image_request = _responses_request_contains_input_image(payload)
-        image_generation_request = _responses_request_uses_image_generation(payload)
         # The bridge bypass below is about bridge pending slots; it must not also
         # decide the upstream transport. An inline ``data:`` image rides the
         # upstream websocket unchanged, so only the two websocket-specific
         # hazards keep the pin (#2363). ``image_request`` gates the predicate
         # because the predicate's own first check is that same walk of the whole
-        # input, and this runs on every request on the hot path.
+        # input, and this runs on every request on the hot path. An admitted
+        # image request is exempt from the size-only leg of that pin: its
+        # payload may legitimately sit between the stock frame budget and the
+        # 64 MiB image frame cap, and pinning it "http" here would mislabel
+        # the raw fallback and block the recent-WS-failure gate below, which
+        # runs only while no override is set. The external-URL leg cannot
+        # apply to an admitted request (every part is inline by admission).
         force_upstream_stream_transport = (
             "http"
             if image_request
+            and not inline_image_shape_supported
             and _input_image_request_requires_http_upstream(
                 payload, payload_size_estimate_bytes=payload_size_estimate_bytes
             )
             else None
         )
         if runtime_config.enabled and (
-            (image_request and _responses_request_requires_image_bridge_bypass(payload)) or image_generation_request
+            (
+                image_request
+                and (
+                    (
+                        runtime_config.inline_images_enabled
+                        and not inline_image_request_admitted
+                        # An over-budget (shape-valid) image request never takes the
+                        # image bypass: it flows toward the explicit payload_too_large
+                        # gate below (after the pin/health gates).
+                        and inline_image_admission.verdict != _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE
+                    )
+                    or (
+                        not runtime_config.inline_images_enabled
+                        and _responses_request_requires_image_bridge_bypass(payload)
+                    )
+                )
+            )
+            or image_generation_request
         ):
             record_http_bridge_routing(stage="bypass", reason="image")
             logger.info(
@@ -1570,6 +1645,47 @@ class _HTTPBridgeStreamingMixin:
                     forwarded_request=forwarded_request,
                 )
             force_upstream_stream_transport = "http"
+        # Inline-image explicit budget gates, deliberately AFTER the operator
+        # HTTP pin and the transport-health fallback above: those two paths
+        # keep their documented raw behavior (logged bypasses; the raw HTTP
+        # path has its own 128 MiB ingress budget), and only a request that
+        # would actually be dispatched on the bridge fails here with the
+        # explicit 400 payload_too_large anti-retry error — never a silent
+        # size-driven fallback. The per-image gate fires for a shape-valid
+        # request with any image decoding above 5,000,000 bytes; the frame
+        # gate is the early advisory estimate of the 64 MiB complete-frame
+        # budget (the exact final frame, metadata included, is measured again
+        # at prepare and at the final send).
+        if (
+            runtime_config.enabled
+            and image_request
+            and inline_image_admission.verdict
+            in (
+                _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
+                _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
+            )
+        ):
+            if inline_image_admission.verdict == _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE:
+                raise ProxyResponseError(
+                    400,
+                    _inline_image_too_large_error_envelope(inline_image_admission.max_decoded_image_bytes),
+                    failure_phase="validation",
+                    failure_detail=(
+                        f"inline_image_decoded_bytes={inline_image_admission.max_decoded_image_bytes}"
+                        f" budget={_HTTP_BRIDGE_INLINE_IMAGE_MAX_DECODED_BYTES}"
+                    ),
+                )
+            image_frame_budget_bytes = _http_bridge_image_request_max_frame_bytes()
+            if payload_size_estimate_bytes > image_frame_budget_bytes:
+                raise ProxyResponseError(
+                    400,
+                    _response_create_too_large_error_envelope(
+                        payload_size_estimate_bytes,
+                        image_frame_budget_bytes,
+                    ),
+                    failure_phase="validation",
+                    failure_detail=f"response_create_estimate_bytes={payload_size_estimate_bytes}",
+                )
         if not runtime_config.enabled:
             stream_with_retry = cast(Callable[..., AsyncGenerator[str, None]], self._stream_with_retry)
             retry_kwargs: dict[str, Any] = {}
@@ -1634,6 +1750,7 @@ class _HTTPBridgeStreamingMixin:
                     capacity_startup_ready_event=capacity_startup_ready_event,
                     deferred_account_backoff_tracker=deferred_account_backoff_tracker,
                     bridge_payload=bridge_payload,
+                    inline_image_request=inline_image_request_admitted,
                 )
                 async with aclosing(bridge_stream):
                     async for line in bridge_stream:
@@ -1730,6 +1847,14 @@ class _HTTPBridgeStreamingMixin:
                     # back, and the next downstream handshake is accepted
                     # instead of denied with 426.
                     mark_upstream_websocket_transport_failure()
+                from .connect_diagnostics import exception_metadata
+
+                logger.warning(
+                    "http_bridge_connect_fallback request_id=%s attempt_elapsed_ms=%d exceptions=%s",
+                    request_id,
+                    max(0, int((clock_for(self).monotonic() - bridge_attempt_started_at) * 1000)),
+                    exception_metadata(exc),
+                )
                 bridge_transport_unavailable = True
         finally:
             with anyio.CancelScope(shield=True):
@@ -1821,6 +1946,7 @@ class _HTTPBridgeStreamingMixin:
         capacity_startup_ready_event: asyncio.Event | None = None,
         deferred_account_backoff_tracker: _DeferredAccountBackoffTracker | None = None,
         bridge_payload: JsonObject | None = None,
+        inline_image_request: bool = False,
         _denied_anchor_request_id: str | None = None,
     ) -> AsyncIterator[str]:
         scheduler = scheduler_for(self)
@@ -1832,6 +1958,18 @@ class _HTTPBridgeStreamingMixin:
         retain_configuration_update_effort(payload)
         dashboard_settings = await _service_get_settings_cache().get()
         runtime_config = _http_bridge_runtime_config(dashboard_settings, _service_get_settings())
+        # Whole-frame budget for admitted inline-image requests (decided in
+        # ``_stream_http_bridge_or_retry``): the 64 MiB complete-frame cap of
+        # the default-on inline-image contract. The override travels on the
+        # request state so every response.create size guard — prepare,
+        # installation stamping, URL inlining and the exact final send after
+        # operation/cache-identity stamping — measures the complete
+        # serialized frame against it, and historical slimming never runs for
+        # these requests. ``None`` keeps the stock global cap (with slimming)
+        # for every non-image request.
+        bridge_response_create_max_bytes = (
+            _http_bridge_image_request_max_frame_bytes() if inline_image_request else None
+        )
         if deferred_account_backoff_tracker is None:
             deferred_account_backoff_tracker = _DeferredAccountBackoffTracker()
         if bridge_payload is None:
@@ -1884,6 +2022,16 @@ class _HTTPBridgeStreamingMixin:
             *,
             reservation: ApiKeyUsageReservationData | None = api_key_reservation,
         ) -> tuple[_WebSocketRequestState, str]:
+            # The complete-frame budget applies to image-bearing requests
+            # only. A text request keeps the stock global cap, so the optional
+            # kwarg is omitted entirely instead of being passed as None:
+            # prepare-time doubles and older overrides that model the
+            # pre-image contract keep working unchanged.
+            frame_budget_kwargs: dict[str, int] = (
+                {}
+                if bridge_response_create_max_bytes is None
+                else {"response_create_max_bytes": bridge_response_create_max_bytes}
+            )
             if bridge_uses_responses_lite:
                 request_state, text_data = self._prepare_http_bridge_request(
                     request_payload,
@@ -1893,6 +2041,7 @@ class _HTTPBridgeStreamingMixin:
                     request_id=request_id,
                     client_ip=client_ip,
                     preserve_responses_lite_client_metadata=True,
+                    **frame_budget_kwargs,
                 )
             else:
                 request_state, text_data = self._prepare_http_bridge_request(
@@ -1902,6 +2051,7 @@ class _HTTPBridgeStreamingMixin:
                     api_key_reservation=reservation,
                     request_id=request_id,
                     client_ip=client_ip,
+                    **frame_budget_kwargs,
                 )
             request_state.downstream_turn_state_synthesized = downstream_turn_state_synthesized
             if codex_session_affinity and not forwarded_request:
@@ -2715,7 +2865,8 @@ class _HTTPBridgeStreamingMixin:
                     turn_state_owner_account_id = await self._resolve_compact_turn_state_owner(
                         turn_state=raw_incoming_turn_state_header,
                         api_key=api_key,
-                        fail_on_missing=False,
+                        fail_on_missing=payload._codex_lb_turn_state_owner_required,
+                        allow_retired_owner_recovery=True,
                     )
             if (
                 codex_session_affinity
@@ -3169,16 +3320,35 @@ class _HTTPBridgeStreamingMixin:
             )
             return _DeadClientAnchorError()
 
-        def codex_handoff_payload() -> ResponsesRequest | None:
+        def codex_handoff_payload(*, owner_unavailable: bool = False) -> ResponsesRequest | None:
+            lookup = durable_lookup
+            # A model switch isolates the socket. Only the old input proof
+            # survives, and only for an unanchored, completed turn.
+            if lookup is None and owner_unavailable and durable_model_transition_lookup is not None:
+                lookup = durable_model_transition_lookup
+                if (
+                    lookup.continuity_abandoned
+                    or lookup.latest_pending_tool_calls != {}
+                    or _turn_state_header_present(headers)
+                    or payload.conversation
+                    or payload.previous_response_id is not None
+                    or durable_full_resend_anchor_count is None
+                    or not isinstance(payload.input, list)
+                    or not any(
+                        isinstance(item, dict) and item.get("role") == "developer"
+                        for item in payload.input[durable_full_resend_anchor_count:]
+                    )
+                ):
+                    return None
             if (
                 not codex_session_affinity
                 or forwarded_request
                 or rewritten_file_account_id is not None
                 or file_required_preferred_account
                 or durable_full_resend_anchor_count is None
-                or durable_lookup is None
-                or durable_lookup.latest_pending_tool_calls is None
-                or payload.previous_response_id not in (None, durable_lookup.latest_response_id)
+                or lookup is None
+                or lookup.latest_pending_tool_calls is None
+                or payload.previous_response_id not in (None, lookup.latest_response_id)
                 or _codex_backend_identity(headers).thread_id is None
             ):
                 return None
@@ -3189,14 +3359,14 @@ class _HTTPBridgeStreamingMixin:
             return _verified_codex_resend(
                 fresh,
                 stored_count=durable_full_resend_anchor_count,
-                pending_tool_calls=durable_lookup.latest_pending_tool_calls,
+                pending_tool_calls=lookup.latest_pending_tool_calls,
             )
 
         def owner_unavailable_allows_account_neutral_replay(exc: ProxyResponseError) -> bool:
             nonlocal durable_full_resend_fresh_payload
             if incomplete_model_switch or not _http_bridge_is_previous_response_owner_unavailable(exc):
                 return False
-            if (fresh := codex_handoff_payload()) is not None:
+            if (fresh := codex_handoff_payload(owner_unavailable=True)) is not None:
                 durable_full_resend_fresh_payload = fresh
                 return True
             rejection = classify_account_neutral_replay_rejection()
@@ -3454,7 +3624,8 @@ class _HTTPBridgeStreamingMixin:
 
         while True:
             try:
-                session_or_forward = await self._get_or_create_http_bridge_session(
+                session_or_forward = await _call_with_supported_optional_kwargs(
+                    self._get_or_create_http_bridge_session,
                     bridge_session_key,
                     headers=dict(session_creation_headers),
                     affinity=affinity,
@@ -3509,6 +3680,14 @@ class _HTTPBridgeStreamingMixin:
                     exclude_account_ids=fresh_replay_excluded_account_ids or None,
                     deferred_account_backoff_lifecycle=request_state.deferred_account_backoff_lifecycle,
                     defer_account_health_writes=request_state.api_key_reservation is not None,
+                    optional_kwargs={
+                        "replace_busy_codex_session": bool(
+                            payload.previous_response_id is None
+                            and effective_payload.previous_response_id is None
+                            and not effective_payload.conversation
+                            and payload_looks_like_full_resend
+                        ),
+                    },
                 )
             except ProxyResponseError as exc:
                 # Session creation failed before the turn was submitted
@@ -3626,6 +3805,32 @@ class _HTTPBridgeStreamingMixin:
                 switch_to_account_neutral_replay()
                 continue
             break
+
+        suppress_durable_anchor_rehydration = False
+        if isinstance(session_or_forward, _HTTPBridgeSession):
+            if getattr(session_or_forward, "skip_durable_anchor_rehydration_once", False):
+                session_or_forward.skip_durable_anchor_rehydration_once = False
+                suppress_durable_anchor_rehydration = True
+            elif (
+                session_or_forward.last_completed_response_id is not None
+                and durable_lookup is not None
+                and durable_lookup.latest_response_id != session_or_forward.last_completed_response_id
+                and (
+                    payload.previous_response_id is None
+                    or payload.previous_response_id == session_or_forward.last_completed_response_id
+                )
+                and (
+                    session_or_forward.durable_session_id is None
+                    or session_or_forward.durable_session_id == durable_lookup.session_id
+                )
+            ):
+                # A live reused bridge session updates its in-memory anchor
+                # synchronously on response.completed, whereas durable SQLite
+                # persistence runs asynchronously. Never let a lagging durable
+                # lookup roll the live session's anchor backwards, without
+                # discarding replay-safety evidence or overriding an explicit
+                # client previous_response_id.
+                suppress_durable_anchor_rehydration = True
 
         async def reject_abandoned_delta(
             session: _HTTPBridgeSession | None,
@@ -4126,6 +4331,7 @@ class _HTTPBridgeStreamingMixin:
                         recovery_suffix = recovery_input[durable_full_resend_anchor_count:]
                         if (
                             session.last_completed_output_items
+                            and session.last_completed_output_response_id == durable_lookup.latest_response_id
                             and durable_lookup.latest_response_id == session.last_completed_response_id
                         ):
                             recovery_suffix = _trim_replayed_completed_output_prefix(
@@ -4151,6 +4357,7 @@ class _HTTPBridgeStreamingMixin:
                         if durable_lookup.latest_response_id != session.last_completed_response_id:
                             session.last_pending_tool_calls = {}
                             session.last_completed_output_items = ()
+                            session.last_completed_output_response_id = None
                         session.last_completed_response_id = durable_lookup.latest_response_id
                         session.last_completed_response_account_id = durable_lookup.account_id
                         session.last_completed_input_count = durable_full_resend_anchor_count
@@ -4295,6 +4502,7 @@ class _HTTPBridgeStreamingMixin:
                 # injection below re-add the exact anchor the quarantine skipped
                 # and trim the prefix, rebuilding the wedged reattach.
                 not fresh_reattach_anchor_suppressed_quarantined
+                and not suppress_durable_anchor_rehydration
                 and not durable_full_resend_has_safe_fresh_context
                 and not (
                     durable_full_resend_proof is not None
@@ -4313,6 +4521,7 @@ class _HTTPBridgeStreamingMixin:
                     # must not trigger interrupted-output injection.
                     session.last_pending_tool_calls = {}
                     session.last_completed_output_items = ()
+                    session.last_completed_output_response_id = None
                 session.last_completed_response_id = durable_lookup.latest_response_id
                 # The durable anchor is owned by the durable session's account, which
                 # may differ from this session's account after a failover. Record the
@@ -4322,11 +4531,15 @@ class _HTTPBridgeStreamingMixin:
                 session.last_completed_response_account_id = durable_lookup.account_id
                 session.last_completed_input_count = durable_full_resend_anchor_count
                 session.last_completed_input_prefix_fingerprint = durable_full_resend_anchor_fingerprint
-            stored_output_items = session.last_completed_output_items
             stored_response_id = session.last_completed_response_id
             stored_response_account_id = session.last_completed_response_account_id
-            stored_count = session.last_completed_input_count
-            stored_fingerprint = session.last_completed_input_prefix_fingerprint
+            session_stored_count = session.last_completed_input_count
+            session_stored_fingerprint = session.last_completed_input_prefix_fingerprint
+            stored_output_items = (
+                session.last_completed_output_items
+                if session.last_completed_output_response_id == stored_response_id
+                else ()
+            )
             stored_pending_tool_calls = (
                 dict(session.last_pending_tool_calls)
                 if stored_response_id is not None and session.last_pending_tool_calls is not None
@@ -4353,8 +4566,8 @@ class _HTTPBridgeStreamingMixin:
         incoming_input_preview = effective_payload.input
         session_anchor_trimmable = _input_prefix_matches_stored_context(
             incoming_input_preview,
-            stored_count=stored_count,
-            stored_fingerprint=stored_fingerprint,
+            stored_count=session_stored_count,
+            stored_fingerprint=session_stored_fingerprint,
         )
         # A previous_response_id is account-scoped upstream: only the account that
         # created the response can resume it. If this session's serving account is
@@ -4452,48 +4665,51 @@ class _HTTPBridgeStreamingMixin:
         await reject_abandoned_delta(session, bridge_session_key, effective_payload, has_previous_response_id)
         raw_incoming_input = untrimmed_effective_payload.input
         incoming_input = effective_payload.input
-        trim_stored_count = 0
-        trim_stored_fingerprint: str | None = None
-        if effective_payload.previous_response_id is not None:
-            if (
-                durable_lookup is not None
-                and durable_lookup.latest_response_id == effective_payload.previous_response_id
-                and durable_full_resend_anchor_count is not None
-                and durable_full_resend_anchor_fingerprint is not None
-            ):
-                trim_stored_count = durable_full_resend_anchor_count
-                trim_stored_fingerprint = durable_full_resend_anchor_fingerprint
-            elif stored_response_id is not None and stored_response_id == effective_payload.previous_response_id:
-                trim_stored_count = stored_count
-                trim_stored_fingerprint = stored_fingerprint
         submit_payload = effective_payload
         store_context_trim_applied = False
-        store_context_trimmed_prefix_count = 0
+        if (
+            effective_payload.previous_response_id is not None
+            and durable_lookup is not None
+            and durable_lookup.latest_response_id == effective_payload.previous_response_id
+            and durable_full_resend_anchor_count is not None
+            and durable_full_resend_anchor_fingerprint is not None
+        ):
+            stored_count = durable_full_resend_anchor_count
+            stored_fingerprint = durable_full_resend_anchor_fingerprint
+        elif (
+            effective_payload.previous_response_id is not None
+            and stored_response_id is not None
+            and stored_response_id == effective_payload.previous_response_id
+        ):
+            stored_count = session_stored_count
+            stored_fingerprint = session_stored_fingerprint
+        else:
+            stored_count = 0
+            stored_fingerprint = None
         store_context_original_count = 0
         store_context_original_fingerprint: str | None = None
         if (
             has_previous_response_id
-            and trim_stored_count > 0
-            and trim_stored_fingerprint is not None
+            and stored_count > 0
+            and stored_fingerprint is not None
             and isinstance(raw_incoming_input, list)
             and isinstance(incoming_input, list)
             and len(raw_incoming_input) == len(incoming_input)
-            and len(raw_incoming_input) > trim_stored_count
+            and len(raw_incoming_input) > stored_count
         ):
             incoming_input_list = cast(list[JsonValue], raw_incoming_input)
             submit_input_list = cast(list[JsonValue], incoming_input)
-            incoming_prefix_fingerprint = _fingerprint_input_items(incoming_input_list[:trim_stored_count])
-            if incoming_prefix_fingerprint == trim_stored_fingerprint:
+            incoming_prefix_fingerprint = _fingerprint_input_items(incoming_input_list[:stored_count])
+            if incoming_prefix_fingerprint == stored_fingerprint:
                 store_context_trim_applied = True
-                store_context_trimmed_prefix_count = trim_stored_count
                 store_context_original_count = len(incoming_input_list)
                 store_context_original_fingerprint = _fingerprint_input_items(incoming_input_list)
-                submit_payload = effective_payload.model_copy(update={"input": submit_input_list[trim_stored_count:]})
+                submit_payload = effective_payload.model_copy(update={"input": submit_input_list[stored_count:]})
                 logger.info(
                     "store_context_input_trimmed request_id=%s original_items=%s trimmed_to=%s previous_response_id=%s",
                     request_id,
                     store_context_original_count,
-                    store_context_original_count - trim_stored_count,
+                    store_context_original_count - stored_count,
                     effective_payload.previous_response_id,
                 )
                 if isinstance(submit_payload.input, list):
@@ -4518,7 +4734,7 @@ class _HTTPBridgeStreamingMixin:
                     "stored_items=%s previous_response_id=%s",
                     request_id,
                     len(incoming_input_list),
-                    trim_stored_count,
+                    stored_count,
                     effective_payload.previous_response_id,
                 )
         # A durable anchor proves the stored INPUT only. After a socket
@@ -4549,6 +4765,7 @@ class _HTTPBridgeStreamingMixin:
         )
         if injected_input_items is not None:
             submit_payload = submit_payload.model_copy(update={"input": injected_input_items})
+        store_context_trimmed_prefix_count = stored_count if store_context_trim_applied else 0
         if store_context_trim_applied or injected_input_items is not None:
             # Re-prepare from the final upstream-shaped payload (post-trim,
             # post-injection) so the serialized request text, the slim/size
@@ -6152,7 +6369,10 @@ class _HTTPBridgeStreamingMixin:
                 )
                 mark_bridge_eventless_failure()
                 await record_bridge_eventless_timeout_failure()
-                eventless_message = _http_bridge_eventless_timeout_message(session.unmatched_upstream_liveness_count)
+                eventless_message = _http_bridge_eventless_timeout_message(
+                    session.unmatched_upstream_liveness_count,
+                    ambiguous_image_send=_http_bridge_image_send_is_ambiguous(request_state),
+                )
                 return (
                     False,
                     format_sse_event(
@@ -6498,6 +6718,8 @@ class _HTTPBridgeStreamingMixin:
                 request_state.request_id,
                 initial_retry_cooldown_seconds,
             )
+            ambiguous_image_send = _http_bridge_image_send_is_ambiguous(request_state)
+            cooldown_message = _http_bridge_eventless_cooldown_message(ambiguous_image_send=ambiguous_image_send)
             terminal_event = format_sse_event(
                 cast(
                     Mapping[str, JsonValue],
@@ -6505,10 +6727,10 @@ class _HTTPBridgeStreamingMixin:
                         previous_response_id=_http_bridge_dead_owner_previous_response_id(request_state),
                         response_id=_websocket_downstream_response_id(request_state),
                     )
-                    if request_state.durable_owner_dead
+                    if request_state.durable_owner_dead and not ambiguous_image_send
                     else response_failed_event(
                         _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
-                        _HTTP_BRIDGE_EVENTLESS_COOLDOWN_MESSAGE,
+                        cooldown_message,
                         response_id=_websocket_downstream_response_id(request_state),
                     ),
                 )
@@ -6519,9 +6741,13 @@ class _HTTPBridgeStreamingMixin:
             # upstream handoff for retirement.
             await detach_downstream_request()
             if propagate_http_errors:
-                if request_state.durable_owner_dead:
+                if request_state.durable_owner_dead and not ambiguous_image_send:
                     raise _http_bridge_dead_owner_previous_response_not_found_proxy_error(
                         previous_response_id=_http_bridge_dead_owner_previous_response_id(request_state),
+                    )
+                if ambiguous_image_send:
+                    raise ProxyResponseError(
+                        503, openai_error(_HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL, cooldown_message, "server_error")
                     )
                 block_seconds, block_reason = await self._http_bridge_precreated_retry_block(session)
                 suppressed_retry_after = max(1, math.ceil(max(block_seconds, initial_retry_cooldown_seconds)))
@@ -6833,6 +7059,7 @@ class _HTTPBridgeStreamingMixin:
                                     and request_state.fresh_upstream_request_text
                                 )
                                 continuity_bound = continuity_bound_without_safe_replay()
+                                ambiguous_image_send = _http_bridge_image_send_is_ambiguous(request_state)
                                 if retry_cooldown_seconds > 0 and (
                                     continuity_bound or (session.key.strength == "hard" and not fresh_replay_is_safe)
                                 ):
@@ -6866,6 +7093,9 @@ class _HTTPBridgeStreamingMixin:
                                         retry_cooldown_seconds,
                                         continuity_bound,
                                     )
+                                    cooldown_message = _http_bridge_eventless_cooldown_message(
+                                        ambiguous_image_send=ambiguous_image_send
+                                    )
                                     yield format_sse_event(
                                         cast(
                                             Mapping[str, JsonValue],
@@ -6875,10 +7105,10 @@ class _HTTPBridgeStreamingMixin:
                                                 ),
                                                 response_id=downstream_response_id,
                                             )
-                                            if request_state.durable_owner_dead
+                                            if request_state.durable_owner_dead and not ambiguous_image_send
                                             else response_failed_event(
                                                 _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
-                                                _HTTP_BRIDGE_EVENTLESS_COOLDOWN_MESSAGE,
+                                                cooldown_message,
                                                 response_id=downstream_response_id,
                                             ),
                                         )
@@ -6910,13 +7140,17 @@ class _HTTPBridgeStreamingMixin:
                                             retry_cooldown_seconds,
                                             retry_cooldown_remaining_budget,
                                         )
+                                        cooldown_message = (
+                                            "HTTP responses session bridge retry cooldown exceeds the request budget"
+                                        )
                                         yield format_sse_event(
                                             cast(
                                                 Mapping[str, JsonValue],
                                                 response_failed_event(
                                                     _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
-                                                    "HTTP responses session bridge retry cooldown "
-                                                    "exceeds the request budget",
+                                                    _http_bridge_ambiguous_image_warning(cooldown_message)
+                                                    if ambiguous_image_send
+                                                    else cooldown_message,
                                                     response_id=downstream_response_id,
                                                 ),
                                             )
@@ -7012,7 +7246,8 @@ class _HTTPBridgeStreamingMixin:
                                             session.unmatched_upstream_liveness_count,
                                         )
                                         eventless_message = _http_bridge_eventless_timeout_message(
-                                            session.unmatched_upstream_liveness_count
+                                            session.unmatched_upstream_liveness_count,
+                                            ambiguous_image_send=_http_bridge_image_send_is_ambiguous(request_state),
                                         )
 
                                         async def _idle_consult_and_clear() -> None:
