@@ -7,6 +7,7 @@ import time
 import pytest
 
 import app.modules.proxy.service as proxy
+from app.core.clients.codex_version_snapshot import CODEX_VERSION
 from app.dependencies import get_proxy_service_for_app
 from scripts.continuity_lab import CASES, MARKER, Provider, decode, generate, play
 from tests.integration.test_http_promotion_accounting import _key
@@ -29,7 +30,9 @@ async def test_conversation(async_client, app_instance, monkeypatch, case):
     await play(generate(case, 6) if isinstance(case, int) else CASES[case], provider, send)
 
 
-async def make_bridge(async_client, app_instance, monkeypatch, provider, *, before_reply=None, sockets=None):
+async def make_bridge(
+    async_client, app_instance, monkeypatch, provider, *, before_reply=None, sockets=None, echo_turn=False
+):
     _install_bridge_settings(monkeypatch, enabled=True)
     for account in ["lab-a", "lab-b"]:
         await _import_account(async_client, account, account + "@example.com")
@@ -66,7 +69,11 @@ async def make_bridge(async_client, app_instance, monkeypatch, provider, *, befo
     monkeypatch.setattr(proxy.ProxyService, "_ensure_fresh_with_budget", fresh)
     monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
 
+    tokens = {}
+
     async def send(body, *, thread="lab"):
+        if echo_turn:
+            tokens.setdefault(thread, f"established-{thread}")
         r = await async_client.post(
             "/backend-api/codex/responses",
             json=body,
@@ -74,12 +81,15 @@ async def make_bridge(async_client, app_instance, monkeypatch, provider, *, befo
                 "authorization": "Bearer " + key["key"],
                 "session-id": thread,
                 "thread-id": thread,
-                "user-agent": "codex_exec/0.178.0",
+                **({"x-codex-turn-state": tokens[thread]} if thread in tokens else {}),
+                "user-agent": f"codex_exec/{CODEX_VERSION}",
                 "originator": "codex_cli_rs",
                 "accept": "text/event-stream",
             },
         )
         assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+        if echo_turn and r.status_code == 200:
+            tokens[thread] = r.headers["x-codex-turn-state"]
         provider.reset_header = r.headers.get("x-codex-primary-reset-at")
         return decode(r.status_code, r.text)
 

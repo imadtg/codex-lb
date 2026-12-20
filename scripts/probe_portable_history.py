@@ -12,6 +12,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from app.core.clients.codex_version_snapshot import CODEX_VERSION
 from scripts import probe_cross_account_context_portability as port
 from scripts.probe_catalog_resume import catalog_resume
 from scripts.probe_paired_continuations import Credential, _preflight
@@ -155,7 +156,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=["compaction", "delivery", "long", "relay"])
     parser.add_argument("--model", choices=["gpt-5.6-luna", "gpt-6-luna"], required=True)
-    parser.add_argument("--client-version", default="0.178.0")
+    parser.add_argument("--client-version", default=CODEX_VERSION)
     parser.add_argument("--source", choices=range(3), type=int, default=0)
     parser.add_argument("--confirm-free-accounts", action="store_true", required=True)
     args = parser.parse_args()

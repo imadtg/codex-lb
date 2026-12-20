@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import urlopen
 
+from app.core.clients.codex_version_snapshot import CODEX_VERSION
 from scripts.probe_cross_account_context_portability import _continuation_payload, _request, _without_ids
 from scripts.probe_paired_continuations import Credential, _preflight
 
@@ -113,7 +114,7 @@ def run(accounts: list[Credential], version: str, path: Path, *, implicit: bool 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client-version", default="0.178.0")
+    parser.add_argument("--client-version", default=CODEX_VERSION)
     parser.add_argument("--confirm-free-accounts", action="store_true", required=True)
     parser.add_argument(
         "--implicit", action="store_true", help="Use synthetic partial answers without explicit web instructions"

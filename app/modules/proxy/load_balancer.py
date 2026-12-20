@@ -74,7 +74,6 @@ from app.modules.proxy._load_balancer.error_rate import (
 from app.modules.proxy._load_balancer.latency_cohort import apply_latency_cohort_weights
 from app.modules.proxy._load_balancer.model_eligibility import (
     _ADDITIONAL_QUOTA_EXEMPT_PLAN_TYPES,
-    CatalogOmissionQuotaAdmission,
     _additional_quota_applies_to_plan,  # noqa: F401
     _additional_quota_eligibility,
     _additional_usage_is_exhausted,  # noqa: F401
@@ -84,6 +83,9 @@ from app.modules.proxy._load_balancer.model_eligibility import (
     _latest_additional_by_key,
     _ModelAccountFilterResult,
     _normalize_model_id,  # noqa: F401
+)
+from app.modules.proxy._load_balancer.model_eligibility import (
+    CatalogOmissionQuotaAdmission as CatalogOmissionQuotaAdmission,
 )
 from app.modules.proxy._load_balancer.model_eligibility import (
     _filter_accounts_for_model as _filter_accounts_for_model_impl,
@@ -164,6 +166,7 @@ from app.modules.proxy._load_balancer.types import (
     AccountLease,
     AccountLeaseKind,
     AccountRoutingObservation,
+    AccountSelection,
     ProbeReservation,
     RuntimeState,
 )
@@ -216,21 +219,6 @@ _ADDITIONAL_QUOTA_ROUTING_POLICIES = _ACCOUNT_ROUTING_POLICIES | frozenset({"inh
 SECURITY_WORK_AUTHORIZED_ACCOUNTS_EXHAUSTED = "security_work_authorized_accounts_exhausted"
 _AMBIGUOUS_CONVERSATION_OWNER_CODE = "conversation_owner_unavailable"
 _AMBIGUOUS_CONVERSATION_OWNER_MESSAGE = "Conversation owner cannot be determined from the eligible account pool"
-
-
-@dataclass
-class AccountSelection:
-    account: Account | None
-    error_message: str | None
-    error_code: str | None = None
-    resets_at: int | None = None
-    lease: AccountLease | None = None
-    catalog_omission_quota_admission: CatalogOmissionQuotaAdmission | None = None
-    continuity_owner_no_longer_exists: bool = False
-    # ``hard_affinity_saturated`` whose resolved owner is one of the caller's
-    # own ``exclude_account_ids``: the wait a transient owner outage earns
-    # cannot clear this one (``_hard_affinity_owner_excluded_by_caller``).
-    hard_affinity_owner_excluded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1145,12 +1133,22 @@ class LoadBalancer:
                 if exhaustion is not None:
                     selection_resets_at = exhaustion.resets_at
                     error_message = exhaustion.error_message
-            return failed(
+            failure = failed(
                 selection_error_code,
                 error_message,
                 resets_at=selection_resets_at,
                 hard_affinity_owner_excluded=hard_affinity_owner_excluded,
             )
+            if (
+                required_continuity_owner
+                and selection_error_code in (CONTINUITY_OWNER_UNAVAILABLE, "hard_affinity_saturated")
+                and not excluded_ids
+                and not selection_inputs.ignore_standard_quota_account_ids
+            ):
+                # Selection narrows the states to the owner. Check the original
+                # authorized pool, never the owner-only states or a retry hint.
+                failure.pool_exhaustion = await self._confirmed_exhaustion(selection_inputs, model=model)
+            return failure
         if not circuit_breaker_open:
             set_normal()
         logger.info(

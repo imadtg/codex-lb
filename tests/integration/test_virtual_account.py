@@ -21,7 +21,7 @@ from scripts.continuity_benchmark import Meter, measure
 from scripts.continuity_lab import Provider
 from scripts.virtual_account import advance, predict
 from scripts.virtual_conversation import bridge_paths, fence_paths, fresh_after_fence, replay
-from scripts.virtual_routes import route_plan
+from scripts.virtual_routes import owner_paths, route_plan
 from tests.integration.test_continuity_lab import make_bridge
 from tests.integration.test_http_responses_bridge import (
     _cleanup_http_bridge_sessions,  # noqa: F401
@@ -260,3 +260,55 @@ async def test_session_fence(app_instance, monkeypatch, name):
                 assert wire["input"][0]["encrypted_content"] == "lab-summary"
         else:
             assert status == 404 and not provider.attempts, (path, status)
+
+
+@pytest.mark.parametrize("name", owner_paths())
+async def test_owner_admission(app_instance, monkeypatch, name):
+    from app.dependencies import get_proxy_service_for_app
+
+    history, session, owner, peer, identity = owner_paths()[name]
+    now = int(time.time())
+    provider = Provider(now + 3600, step="ok")
+    async with _client_reporting_committed_stream_failures(app_instance) as client:
+        send = await make_bridge(client, app_instance, monkeypatch, provider, echo_turn=identity == "token")
+        body = {
+            "model": "gpt-5.4",
+            "instructions": "",
+            "stream": True,
+            "input": [{"role": "user", "content": "original"}],
+        }
+        status, frames = await send(body)
+        assert status == 200 and frames[-1]["type"] == "response.completed"
+        original = provider.attempts[0][0]
+        if session == "cold":
+            service = get_proxy_service_for_app(app_instance)
+            async with service._http_bridge_lock:
+                (previous,) = service._http_bridge_sessions.values()
+                service._http_bridge_sessions.clear()
+                service._http_bridge_turn_state_index.clear()
+                service._http_bridge_previous_response_index.clear()
+            await service._close_http_bridge_session(previous, release_durable_session=False)
+        pool = (owner, peer) if original == "lab-a" else (peer, owner)
+        expected = predict(pool)
+        await install(pool, now)
+        provider.attempts.clear()
+        if history == "changed":
+            body["input"][0]["content"] = "rewritten"
+        body["input"].extend(frames[-1]["response"]["output"])
+        body["input"].append({"role": "user", "content": "continue"})
+        status, frames = await send(body)
+        if expected.allowed and history == "exact":
+            assert status == 200 and frames[-1]["type"] == "response.completed"
+            ((target, wire, _),) = provider.attempts
+            assert target != original and not wire.get("previous_response_id")
+            assert visible(wire["input"]) == visible(body["input"])
+            return
+        assert not provider.attempts
+        error = frames[0]["error"]
+        if expected.retry is not None:
+            assert status == 429 and error["code"] == "usage_limit_reached", (status, error["code"])
+            assert error["resets_at"] == now + expected.retry * 3600
+            assert error["type"] == "usage_limit_reached"
+        else:
+            assert status in (502, 503) and error["code"] != "usage_limit_reached", (status, error["code"])
+            assert not error.get("resets_at")

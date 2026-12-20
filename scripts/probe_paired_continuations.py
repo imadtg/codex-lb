@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from app.core.clients.codex_version_snapshot import CODEX_VERSION
 from app.core.clients.http import close_http_client, init_http_client
 from app.core.clients.model_fetcher import fetch_models_for_plan
 from app.core.config.settings import get_settings
@@ -95,7 +96,7 @@ def _trial(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client-version", default="0.178.0")
+    parser.add_argument("--client-version", default=CODEX_VERSION)
     parser.add_argument("--models", nargs="+", default=["gpt-5.6-luna", "gpt-6-luna"])
     parser.add_argument("--code", action="store_true")
     parser.add_argument("--blocks", type=int, choices=range(1, 5))

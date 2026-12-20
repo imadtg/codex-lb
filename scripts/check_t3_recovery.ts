@@ -29,15 +29,17 @@ function compile(source: string, result: string, bindings: Record<string, unknow
 }
 
 const limits = "apps/server/src/provider/codexUsageLimits.ts";
-const {mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze} = compile([
+const {mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze, threadLimitNoticeResetAt} = compile([
   section("packages/provider-core/src/server/usageLimits.ts", "export function clampPercent", "function sortWindows"),
   section(limits, "const SESSION_MINS", "function codexResetCreditsToContract"),
   section(limits, "export function mergeCodexRateLimits", "\n}\n",) + "\n}",
-  section(limits, "export function codexUsageLimitResetAt", "export function codexMessageResetAt"),
+  section("packages/shared/src/usageLimits.ts", "export function planUsageWindows", "const SCOPED_WINDOW_PREFIX"),
+  section("packages/shared/src/orchestrationV2ThreadError.ts", "export function usageLimitNoticeResetAt", "export function usageLimitRunPresentedAsLatest"),
+  section(limits, "export function activeCodexUsageLimit", "export function codexMessageResetAt"),
   section(limits, "export function codexMessageResetAt", "\n}\n") + "\n}",
-  section("apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts", "function failureResetAt", "interface ActiveCodexTurnContext"),
+  section("apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts", "function failureResetAt", "interface ActiveCodexTurnContext"),
   section("packages/client-runtime/src/state/threadExecution.ts", "export function limitRecoveryOwnsSnooze", "export function threadRuntimeHasInterruptibleRun"),
-].join("\n"), "{mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze}", {DateTime, Option, classifyCodexManagedError});
+].join("\n"), "{mergeCodexRateLimits, failureResetAt, limitRecoveryOwnsSnooze, threadLimitNoticeResetAt}", {DateTime, Option, classifyCodexManagedError});
 
 const {snapshots = [], error = {}, projection, observedMs, case: scenario} = await Bun.stdin.json();
 const snapshot = snapshots.reduce(mergeCodexRateLimits, undefined);
@@ -60,7 +62,8 @@ const card = compile(
       return type;
     },
     CHATGPT_USAGE_LIMIT_CODE: "sharing", CHATGPT_WORKSPACE_USAGE_LIMIT_CODE: "workspace",
-    useGT: () => (s: string) => s, useState: (x: unknown) => [x, () => {}],
+    useMessages: () => ({}), useGT: () => (s: TemplateStringsArray) => s.join(""),
+    useNowAfter: () => now, threadLimitNoticeResetAt, useState: (x: unknown) => [x, () => {}],
     useDeadlinePassed: (t: number | null) => t !== null && t <= now,
     threadEnvironment: {}, useAtomCommand: () => async (p: any) => updates.push(p.input.limitRecovery),
     AsyncResult: {isFailure: () => false}, limitRecoveryOwnsSnooze,

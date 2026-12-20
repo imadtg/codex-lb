@@ -14,7 +14,7 @@ from pathlib import Path
 from scripts.compare_downstream import ROOT, git, isolated_env
 
 CLIENT = "tests/integration/test_continuity_client.py"
-REQUIRED = {"single", "handoff", "stock-early", "stock-silent", "stock-schedule", "stock-late"}
+REQUIRED = {"single", "handoff", "stock-owner", "stock-early", "stock-silent", "stock-schedule", "stock-late"}
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 
 

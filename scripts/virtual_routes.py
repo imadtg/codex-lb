@@ -11,6 +11,26 @@ FAULTS = ("accepted", "visible", "late", "quota", "exhausted")
 CROSS = set(itertools.product(FAULTS, CREDENTIALS, ("same", "fresh"), ("text", "image")))
 
 
+def owner_paths():
+    """Cross continuity evidence, session lifetime and independent pool measurements."""
+    return {
+        f"{history}-{session}-{owner}-{peer}-{identity}": (
+            history,
+            session,
+            Member().change(owner),
+            Member().change(peer),
+            identity,
+        )
+        for history, session, owner, peer, identity in itertools.product(
+            ("exact", "changed"),
+            ("warm", "cold"),
+            ("short", "long"),
+            ("clear", "short", "long", "unmeasured"),
+            ("thread", "token"),
+        )
+    }
+
+
 def route_plan(seed: int):
     rng = random.Random(seed)
     history = rng.choice(HISTORIES)
@@ -49,7 +69,11 @@ OWNER_CASES = (
 
 
 def witness_results(root):
-    expected = {"test_model_dispatch": bridge_paths(), "test_session_fence": fence_paths()}
+    expected = {
+        "test_model_dispatch": bridge_paths(),
+        "test_session_fence": fence_paths(),
+        "test_owner_admission": owner_paths(),
+    }
     results = {f"{name}[{key}]": "missing" for name, paths in expected.items() for key in paths}
     results.update(dict.fromkeys(OWNER_CASES, "missing"))
     for case in root.iter("testcase"):

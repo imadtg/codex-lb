@@ -10,6 +10,8 @@ from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from app.core.clients.codex_version_snapshot import CODEX_VERSION
+
 # These are behavioral expectations, not a snapshot of exact provider prose.
 CONTROLS = {
     "relay": {"same": "carry", "other": "carry", "chain": "carry", "chain_same": "carry", "orphan": "validation_error"},
@@ -59,7 +61,7 @@ def main() -> int:
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--confirm-free-accounts", action="store_true")
     parser.add_argument("--model", choices=["gpt-6-luna", "gpt-5.6-luna"], default="gpt-6-luna")
-    parser.add_argument("--client-version", default="0.178.0")
+    parser.add_argument("--client-version", default=CODEX_VERSION)
     parser.add_argument("--source", type=int, choices=range(3), default=0)
     parser.add_argument("--max-age-days", type=int, default=7)
     args = parser.parse_args()

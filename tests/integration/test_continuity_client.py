@@ -113,7 +113,7 @@ env_key="LAB_KEY"
         rpc(
             "initialize",
             {
-                "clientInfo": {"name": "T3 Code", "title": "T3 Code", "version": "0.1.17"},
+                "clientInfo": {"name": "T3 Code", "title": "T3 Code", "version": "0.1.18"},
                 "capabilities": {"experimentalApi": True},
             },
             1,
@@ -172,6 +172,7 @@ env_key="LAB_KEY"
     [
         "single",
         "stock-early",
+        "stock-owner",
         "stock-silent",
         "stock-schedule",
         "stock-late",
@@ -196,10 +197,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
     accounts = []
-    for i in range(1 if case == "single" or case.startswith("stock-") else 2):
+    single = case == "single" or (case.startswith("stock-") and case != "stock-owner")
+    for i in range(1 if single else 2):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
     async def exhaust_pool():
+        reset = int(time.time()) + 3600
         # Simulate the usage refresh between the late refusal and the image retry.
         revoked = await _import_account(async_client, "revoked", "revoked@example.com", plan_type="free")
         async with SessionLocal() as session:
@@ -211,7 +214,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 row = await session.get(Account, account_id)
                 assert row is not None
                 row.status = AccountStatus.RATE_LIMITED
-                row.reset_at = int(time.time()) + 3600
+                row.reset_at = reset
                 await UsageRepository(session).add_entry(
                     account_id=account_id,
                     used_percent=100.0,
@@ -220,6 +223,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     window_minutes=300,
                 )
         get_account_selection_cache().invalidate()
+        return reset
 
     key = await _key(async_client, "test")
     if case.startswith("turn-reset"):
@@ -397,6 +401,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             if case == "turn-reset-retry" and len(posts) == 2:
                 assert b"input_image" in body
                 asyncio.run_coroutine_threadsafe(exhaust_pool(), loop).result(12)
+            if case == "stock-owner" and b"Say OK again." in body:
+                # Alter only the earlier user prompt at the relay. The official
+                # client still owns the turn token, error parsing and retry.
+                assert b"Say OK." in body and not deadlines
+                body = body.replace(b"Say OK.", b"Rewritten.", 1)
+                deadlines.append(asyncio.run_coroutine_threadsafe(exhaust_pool(), loop).result(15))
             headers = {
                 k: v
                 for k, v in self.headers.items()
@@ -440,7 +450,11 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     if case.startswith("stock-"):
         from datetime import datetime
 
-        assert len(refusals) == 1 and len(deadlines) == 1 and not reads
+        if case == "stock-owner":
+            assert not refusals and posts.count(429) == 1 and 502 not in posts
+        else:
+            assert len(refusals) == 1
+        assert len(deadlines) == 1 and not reads
         assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
         if case == "stock-silent":
             assert posts.count(429) == 1, "committed before the first heartbeat"

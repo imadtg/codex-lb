@@ -69,7 +69,9 @@ def test_missing_negative_and_drifted_controls():
 def test_reject_stale_evidence(tmp_path: Path, monkeypatch):
     report = tmp_path / "empty.json"
     report.write_text(
-        json.dumps(dict(model="gpt-6-luna", version="0.178.0", observed_at="2000-01-01T00:00:00Z", rows=[]))
+        json.dumps(
+            dict(model="gpt-6-luna", version=audit_provider.CODEX_VERSION, observed_at="2000-01-01T00:00:00Z", rows=[])
+        )
     )
     monkeypatch.setattr(sys, "argv", ["audit_provider", "--report", str(report)])
     with pytest.raises(ValueError, match="freshness"):
@@ -143,7 +145,7 @@ def test_route_gate_requires_one_success_per_witness():
 
     xml = ET.Element("testsuite")
     required = witness_results(xml)
-    assert len(required) == 26 and set(required.values()) == {"missing"}
+    assert len(required) == 26 + 2 * 2 * 2 * 4 * 2 and set(required.values()) == {"missing"}
     for name in required:
         ET.SubElement(xml, "testcase", name=name)
     assert set(witness_results(xml).values()) == {"passed"}

@@ -1735,6 +1735,15 @@ class _HTTPBridgeMixin(
                     and preferred_account_is_continuity_owner
                     and selection.error_code in (CONTINUITY_OWNER_UNAVAILABLE, "hard_affinity_saturated")
                 ):
+                    exhaustion = selection.pool_exhaustion
+                    if (
+                        (key.affinity_kind == "thread_header" or affinity.kind == StickySessionKind.CODEX_SESSION)
+                        and exhaustion is not None
+                        and exhaustion.resets_at is not None
+                        and exhaustion.resets_at > clock_for(self).time()
+                    ):
+                        status_code, error_payload = selection_failure_response(exhaustion)
+                        raise ProxyResponseError(status_code, error_payload)
                     raise _http_bridge_previous_response_owner_unavailable_error()
                 status_code, error_payload = selection_failure_response(selection)
                 raise ProxyResponseError(status_code, error_payload)

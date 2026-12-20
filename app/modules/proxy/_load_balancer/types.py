@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from app.core.balancer import AccountState
+    from app.core.balancer.logic import SelectionResult
+    from app.db.models import Account
+    from app.modules.proxy._load_balancer.model_eligibility import CatalogOmissionQuotaAdmission
 
 AccountLeaseKind = Literal["response_create", "stream"]
 
@@ -25,6 +28,23 @@ class AccountRoutingObservation:
     overload_backoff_until: datetime | None
     burst_backoff_until: datetime | None
     scope: Literal["replica_local"] = "replica_local"
+
+
+@dataclass
+class AccountSelection:
+    account: Account | None
+    error_message: str | None
+    error_code: str | None = None
+    resets_at: int | None = None
+    lease: AccountLease | None = None
+    catalog_omission_quota_admission: CatalogOmissionQuotaAdmission | None = None
+    continuity_owner_no_longer_exists: bool = False
+    # ``hard_affinity_saturated`` whose resolved owner is one of the caller's
+    # own ``exclude_account_ids``: the wait a transient owner outage earns
+    # cannot clear this one (``_hard_affinity_owner_excluded_by_caller``).
+    hard_affinity_owner_excluded: bool = False
+    # Independent of the owner failure. Only the pre-dispatch bridge consumes this.
+    pool_exhaustion: SelectionResult | None = None
 
 
 @dataclass
