@@ -40,6 +40,7 @@ def interleave(chain: tuple[str, ...], event: str):
 class WritePath:
     format: str
     prefix: int
+    tail: bool
     steps: tuple[str, ...]
 
     @property
@@ -55,11 +56,11 @@ class WritePath:
 def write_paths() -> dict[str, WritePath]:
     """Cancel at each cut of write -> ack. Move a successor claim through every gap."""
     paths = {}
-    for fmt, prefix in product(("rows_v1", "chunks_v2"), (0, 2)):
+    for fmt, prefix, tail in product(("rows_v1", "chunks_v2"), (0, 2), (True, False)):
         for chain in (("cancel",), ("write", "cancel"), ("write", "ack")):
             for steps in (chain, *interleave(chain, "claim")):
                 name = "-".join((fmt, str(prefix), *steps))
-                paths[name] = WritePath(fmt, prefix, steps)
+                paths[name if tail else name + "-empty"] = WritePath(fmt, prefix, tail, steps)
     return paths
 
 
@@ -83,9 +84,9 @@ def stream_paths() -> dict[str, StreamPath]:
 def refusal_paths():
     """Hold the last provider at each side of HTTP commitment, including a pool walk."""
     return {
-        f"{client}-{size}-{shape}-{phase}": (client, size, shape, phase)
-        for client, size, shape, phase in product(
-            ("generic", "codex"), (1, 3), ("coded", "plain"), ("before", "committed")
+        f"{client}-{size}-{shape}-{phase}" + ("-measured" if measured else ""): (client, size, shape, phase, measured)
+        for client, size, shape, phase, measured in product(
+            ("generic", "codex", "v1"), (1, 3), ("coded", "plain"), ("before", "committed"), (False, True)
         )
     }
 
@@ -121,6 +122,7 @@ def results(root: ET.Element) -> dict[str, str]:
                     reason
                     for reason in (
                         "lost subscription classification",
+                        "wrong subscription deadline",
                         "last refusal lost",
                         "unsafe settlement",
                         "wrong owner accepted batch",

@@ -1,6 +1,7 @@
 """Schedule real bridge batch writes and verify recovery through fresh SQLite connections."""
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -98,6 +99,11 @@ async def exercise(tmp_path, monkeypatch, name):
             finalized[kwargs["operation_id"]].set()
         return ok
 
+    terminal_writes = []
+    for name in ("append_terminal_operation_event", "append_terminal_operation_chunk"):
+        spy = AsyncMock(wraps=getattr(store, name))
+        monkeypatch.setattr(store, name, spy)
+        terminal_writes.append(spy)
     monkeypatch.setattr(store, method, pause)
     monkeypatch.setattr(store, "finalize_operation_event_spool", finalize)
     try:
@@ -112,9 +118,10 @@ async def exercise(tmp_path, monkeypatch, name):
             assert await batcher.flush_pending_operation(operation_id="a")
             await batcher.enqueue(**a, event_text="boundary")
             await entered.wait()
-            # Both queues are live while the extracted batch still owns the writer.
+            # The extracted batch can still own an operation whose queue is now empty.
             await batcher.enqueue(**b, event_text="peer")
-            await batcher.enqueue(**a, event_text="tail")
+            if path.tail:
+                await batcher.enqueue(**a, event_text="tail")
             assert await batcher.pending_operation_ids() == {"a", "b"}
             current = a
             for step in path.steps:
@@ -154,6 +161,8 @@ async def exercise(tmp_path, monkeypatch, name):
                 if complete:
                     await finalized[key].wait()
                 else:
+                    assert not any(spy.called for spy in terminal_writes), "unsafe settlement after dropped write"
+                    assert not finalized[key].is_set()
                     await batcher.settle_terminal_event(
                         **current,
                         state="completed",
@@ -166,8 +175,9 @@ async def exercise(tmp_path, monkeypatch, name):
             assert not await batcher.pending_operation_ids()
         await batcher.close()
         cold = DurableBridgeSessionCoordinator(factory)
+        tail = ["tail"] if path.tail else []
         expected = {
-            "a": prefix + (["boundary"] if path.stored else []) + (["tail", terminal("a")] if path.replayable else []),
+            "a": prefix + (["boundary"] if path.stored else []) + (tail + [terminal("a")] if path.replayable else []),
             "b": ["peer", terminal("b")],
         }
         for key, events in expected.items():

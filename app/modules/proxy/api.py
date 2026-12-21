@@ -7119,6 +7119,7 @@ async def _stream_responses(
                 capacity_wait_event=capacity_wait_event,
                 capacity_ready_event=capacity_ready_event,
                 handoff_task_sink=startup_handoff_tasks,
+                wait_for_silent_refusal=receipt is not None,
                 codex_reset_headers=(
                     rate_limit_headers
                     if codex_stream
@@ -7207,7 +7208,9 @@ async def _stream_responses(
             responses_owner_forward_dispatched_event=responses_owner_forward_dispatched_event,
             responses_owner_forward_rejected_event=responses_owner_forward_rejected_event,
             preserve_native_failure_lifecycle=preserve_native_failure_lifecycle,
+            clock=turn_clock,
         ),
+        subscription_stream=True,
         enforce_openai_sdk_contract=enforce_openai_sdk_contract,
         preserve_native_failure_lifecycle=preserve_native_failure_lifecycle,
         allow_confirmed_transport_give_up=not forwarded_request or framed_owner_relay,
@@ -8304,6 +8307,7 @@ async def _probe_stream_startup_error(
     *,
     convert_event_errors: bool = False,
     codex_reset_headers: dict[str, str] | None = None,
+    wait_for_silent_refusal: bool = False,
     selector_refusal_headers: dict[str, str] | None = None,
     timeout_seconds: float | None = None,
     capacity_wait_event: asyncio.Event | None = None,
@@ -8418,7 +8422,7 @@ async def _probe_stream_startup_error(
             scheduler=scheduler,
             clock=clock,
         )
-        if not probe_done and codex_reset_headers is not None and not leading_comments:
+        if not probe_done and (codex_reset_headers is not None or wait_for_silent_refusal) and not leading_comments:
             # Preserve the first read on silence until the first heartbeat is due.
             settings = with_dashboard_overrides(get_settings())
             heartbeat = min(settings.sse_keepalive_interval_seconds, settings.proxy_request_budget_seconds)
@@ -8945,6 +8949,7 @@ async def _stream_response_error_events(
     responses_owner_forward_dispatched_event: asyncio.Event | None = None,
     responses_owner_forward_rejected_event: asyncio.Event | None = None,
     preserve_native_failure_lifecycle: bool = False,
+    clock: Clock = REAL_CLOCK,
 ) -> AsyncIterator[str]:
     # ``_ResponsesReservationCleanup.scheduler`` is the cancel-safe cleanup
     # owner (none here).
@@ -8997,12 +9002,14 @@ async def _stream_response_error_events(
             # exception stores seconds.  Clients that do not implement the
             # directive safely ignore the extra comment line.
             retry_hint = f"retry: {max(1, math.ceil(exc.retry_after_seconds * 1000))}\n"
+        refusal = UsageRefusal.from_openai(error, now=clock.time()) if error else None
         failed_event = response_failed_event(
             error.code if error and error.code else "upstream_error",
             error.message if error and error.message else "Upstream error",
             error.type if error and error.type else "server_error",
             response_id=response_id,
             error_param=error.param_state if error else None,
+            resets_at=refusal.resets_at if refusal else None,
         )
         if transport_failure:
             failed_event = synthetic_transport_failure_event(failed_event)
@@ -9739,9 +9746,10 @@ def _merge_collected_output_items(
     return merged
 
 
-def _codex_committed_usage_failure(
+def _committed_usage_failure(
     payload: dict[str, JsonValue],
     *,
+    codex_stream: bool,
     response_id: str | None,
     clock: Clock,
     reset_receipt: turn_reset.TurnReset | None = None,
@@ -9759,15 +9767,26 @@ def _codex_committed_usage_failure(
     refusal = UsageRefusal.from_openai(error, now=clock.time())
     if refusal is None:
         return payload
-    if reset_receipt is not None and refusal.resets_at is not None and response_id is not None:
-        terminal_id = _response_id_from_event_payload(payload)
-        if terminal_id is None or terminal_id == response_id:
+    if not codex_stream:
+        normalized = {**detail, "type": USAGE_LIMIT_REACHED, "code": USAGE_LIMIT_REACHED}
+        normalized.pop("resets_at", None)
+        if refusal.resets_at is not None:
+            normalized["resets_at"] = refusal.resets_at
+        if is_json_mapping(response):
+            return {**payload, "response": {**response, "error": normalized}}
+        return {**payload, "error": normalized}
+
+    # A heartbeat commits HTTP without establishing a response ID. The
+    # subscription already identifies this request. Once created, fence by ID too.
+    terminal_id = _response_id_from_event_payload(payload)
+    if reset_receipt is not None and refusal.resets_at is not None:
+        if response_id is None or terminal_id is None or terminal_id == response_id:
             reset_receipt.record(refusal.resets_at)
     failure = response_failed_event(
         "insufficient_quota",
         "Usage limit reached.",
         USAGE_LIMIT_REACHED,
-        response_id=response_id,
+        response_id=response_id or terminal_id,
         resets_at=refusal.resets_at,
     )
     if is_json_mapping(response):
@@ -9784,6 +9803,7 @@ async def _normalize_public_responses_stream(
     preserve_native_failure_lifecycle: bool = False,
     allow_confirmed_transport_give_up: bool = True,
     clock: Clock = REAL_CLOCK,
+    subscription_stream: bool = False,
     codex_stream: bool = False,
     reset_receipt: turn_reset.TurnReset | None = None,
 ) -> AsyncGenerator[str, None]:
@@ -9965,11 +9985,12 @@ async def _normalize_public_responses_stream(
                     failure_phase="upstream",
                 )
             raw_event_type = payload.get("type")
-            if codex_stream and raw_event_type in ("response.failed", "error"):
-                payload = _codex_committed_usage_failure(
+            if (subscription_stream or codex_stream) and raw_event_type in ("response.failed", "error"):
+                payload = _committed_usage_failure(
                     payload,
-                    reset_receipt=reset_receipt if native_response_id else None,
-                    response_id=native_response_id or _response_id_from_event_payload(payload),
+                    codex_stream=codex_stream,
+                    reset_receipt=reset_receipt,
+                    response_id=native_response_id,
                     clock=clock,
                 )
             if (

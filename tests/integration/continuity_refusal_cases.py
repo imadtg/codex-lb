@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import pytest
 from sqlalchemy import select
@@ -28,7 +29,7 @@ async def test_refusal_schedule(app_instance, async_client, monkeypatch, name):
         _make_dashboard_settings,
     )
 
-    client, size, shape, phase = refusal_paths()[name]
+    client, size, shape, phase, measured = refusal_paths()[name]
     settings = _make_app_settings(enabled=False)
     settings.sse_keepalive_interval_seconds = 1
     monkeypatch.setattr(api, "get_settings", lambda: settings)
@@ -42,6 +43,9 @@ async def test_refusal_schedule(app_instance, async_client, monkeypatch, name):
     monkeypatch.setattr(api, "_STREAM_STARTUP_ERROR_PROBE_SECONDS", budget)
     accounts = {await _import_account(async_client, f"refusal{i}", f"user{i}@example.com") for i in range(size)}
     error = {"message": "The usage limit has been reached"}
+    reset = int(time.time()) + 3600 if measured else None
+    if measured:
+        error["resets_at"] = reset
     if shape == "coded":
         error["code"] = "usage_limit_reached"
     sent = []
@@ -58,14 +62,14 @@ async def test_refusal_schedule(app_instance, async_client, monkeypatch, name):
     monkeypatch.setattr(proxy, "core_stream_responses", provider)
     body = json.dumps(dict(model="gpt-5.4", instructions="Answer.", input=[], stream=True)).encode()
     headers = {"user-agent": "codex_exec/0.179.0"} if client == "codex" else {}
-    stream = _AsgiStream(app_instance, NATIVE, headers, body)
+    stream = _AsgiStream(app_instance, "/v1/responses" if client == "v1" else NATIVE, headers, body)
     task = asyncio.create_task(stream.run())
     try:
         async with asyncio.timeout(20):
             await held.wait()
             if phase == "committed":
                 await stream.wait_for_response_start()
-                if client == "generic":
+                if client != "codex":
                     await stream.wait_for_text("keepalive")
                 assert stream.status == 200
             else:
@@ -78,16 +82,20 @@ async def test_refusal_schedule(app_instance, async_client, monkeypatch, name):
         if phase == "before":
             detail = frames[0]["error"]
         else:
-            terminal = [frame for frame in frames if frame["type"] != "codex.keepalive"]
-            assert len(terminal) == 1 and terminal[0]["type"] == "response.failed", terminal
-            detail = terminal[0]["response"]["error"]
+            events = [frame for frame in frames if frame["type"] != "codex.keepalive"]
+            # The SDK contract synthesizes creation before a first-frame failure.
+            expected = ["response.created", "response.failed"] if client == "v1" else ["response.failed"]
+            assert [event["type"] for event in events] == expected
+            detail = events[-1]["response"]["error"]
         assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
         async with SessionLocal() as db:
             exhausted = await db.scalars(select(Account.id).where(Account.status == AccountStatus.RATE_LIMITED))
             assert set(exhausted) == accounts, "last refusal lost"
         expected_code = "insufficient_quota" if phase == "committed" and client == "codex" else "usage_limit_reached"
-        assert "resets_at" not in detail, "fabricated reset"
+        assert detail.get("resets_at") == reset, "wrong subscription deadline"
+        assert measured or "resets_at" not in detail, "fabricated reset"
         assert detail.get("code") == expected_code, "lost subscription classification"
+        assert detail.get("type") == "usage_limit_reached"
     finally:
         release.set()
         task.cancel()

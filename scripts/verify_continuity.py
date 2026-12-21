@@ -28,7 +28,7 @@ REQUIRED = {
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 
 
-def stock() -> dict[str, str]:
+def stock(*, turn_reset: bool = False) -> dict[str, str]:
     missing = [
         k
         for k in TOOLS
@@ -40,6 +40,8 @@ def stock() -> dict[str, str]:
         state = Path(directory)
         env = isolated_env(ROOT, state)
         env.update({k: os.environ[k] for k in TOOLS})
+        if turn_reset:
+            env["LAB_TURN_RESET"] = "1"
         xml = state / "client.xml"
         result = subprocess.run(
             [
@@ -114,7 +116,10 @@ def main() -> int:
     parser.add_argument("--provider", type=Path, help="dated Free probe report, checked offline")
     parser.add_argument("--first", type=int, default=0)
     parser.add_argument("--stock-only", action="store_true")
+    parser.add_argument("--turn-reset", action="store_true", help="test the optional T3 launcher in a private home")
     args = parser.parse_args()
+    if args.turn_reset and not args.stock_only:
+        parser.error("--turn-reset requires --stock-only so the full gate always uses unmodified clients")
     folder = args.out.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     first = ["--first", str(args.first)]
@@ -164,12 +169,16 @@ def main() -> int:
             )
             (folder / "provider-check.txt").write_text(check.stdout + check.stderr)
             results["provider"] = "passed" if not check.returncode else "failed_or_incomplete"
-    results.update(stock())
+    if args.turn_reset:
+        results.update({f"launcher:{name}": outcome for name, outcome in stock(turn_reset=True).items()})
+    else:
+        results.update(stock())
     report = {
         "base": git("rev-parse", "HEAD").decode().strip(),
         "codex": version,
         "first": args.first,
         "stock_only": args.stock_only,
+        "turn_reset": args.turn_reset,
         "checks": results,
     }
     (folder / "summary.json").write_text(json.dumps(report, indent=2) + "\n")

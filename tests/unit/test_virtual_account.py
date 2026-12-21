@@ -162,10 +162,10 @@ def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
 
     assert len(set(client_paths().values())) == 3 * 2 * 2
     assert len(set(stream_paths().values())) == 2 * 2 * 4
-    assert len(set(write_paths().values())) == 2 * 2 * (3 + 4 + 4)
+    assert len(set(write_paths().values())) == 2 * 2 * 2 * (3 + 4 + 4)
     cases = ET.Element("testsuite")
     expected = results(cases)
-    assert len(expected) == 44 + 16 + 16 + 3 and set(expected.values()) == {"missing"}
+    assert len(expected) == 88 + 16 + 48 + 3 and set(expected.values()) == {"missing"}
     for name in expected:
         ET.SubElement(cases, "testcase", name=name)
     assert set(results(cases).values()) == {"passed"}

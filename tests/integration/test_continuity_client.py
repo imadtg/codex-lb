@@ -199,6 +199,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
     path = client_paths().get(case)
+    turn_reset = case.startswith("stock-") and os.getenv("LAB_TURN_RESET") == "1"
     delivered = asyncio.Event()
     committed = asyncio.Event()
     release_order = []
@@ -247,7 +248,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         return reset
 
     key = await _key(async_client, "test")
-    if case.startswith("turn-reset"):
+    if turn_reset or case.startswith("turn-reset"):
 
         async def unexpected_wait(*args, **kwargs):
             pytest.fail("subscribed native turns must not wait for quota after creation")
@@ -484,7 +485,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     from tests.integration.stock_t3 import stock_t3
 
                     failure, observed_ms = await asyncio.to_thread(
-                        stock_t3, srv, tmp_path, case, restart=bool(path and path.restart)
+                        stock_t3, srv, tmp_path, case, restart=bool(path and path.restart), turn_reset=turn_reset
                     )
                 else:
                     err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
@@ -500,7 +501,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             assert not refusals and posts.count(429) == 1 and 502 not in posts
         else:
             assert len(refusals) == 1
-        assert len(deadlines) == 1 and not reads
+        assert len(deadlines) == 1
+        assert reads == ([200] if turn_reset and terminal_resets else [])
         assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
         if case == "stock-silent":
             assert posts.count(429) == 1, "committed before the first heartbeat"

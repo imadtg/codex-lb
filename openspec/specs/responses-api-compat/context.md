@@ -14,6 +14,8 @@ Each attempt records its own usage and health. A caller waiting for the first el
 
 Before HTTP headers are committed, Codex recognizes a typed usage-limit 429 and can report the reset time. After commitment, Codex retries a rate-limit stream error even after creation. The native terminal quota code stops that retry. The SSE event retains its numeric reset, but an app-server consumer may still need an independent usage snapshot to schedule a resume.
 
+The subscription stream normalizes raised errors and terminal frames using the same evidence rules. Only a measured reset can populate a turn receipt. HTTP can commit before the upstream creates a response, so the request scope identifies a silent refusal. After creation, a conflicting response ID excludes the receipt. A subscribed client retains the ordinary wait for the first heartbeat during silence and skips the extra post-creation wait. The [optional stdio launcher](../../../docs/continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) restores the deadline when Codex discards it.
+
 ## Idle Codex upstream loss
 
 After a completed response, an idle physical upstream can lose the context

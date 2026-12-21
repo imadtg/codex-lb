@@ -11,7 +11,7 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 
-def stock_t3(relay, tmp, case, *, restart=False):
+def stock_t3(relay, tmp, case, *, restart=False, turn_reset=False):
     exe = os.environ["LAB_SERVER"]
     project = tmp / "project"
     project.mkdir()
@@ -39,6 +39,19 @@ args=["fake"]
         LANG="C.UTF-8",
         TZ="UTC",
     )
+    if turn_reset:
+        key = tmp / "test-key"
+        key.write_text("fake")
+        binary = tmp / "bin"
+        binary.mkdir()
+        (binary / "codex").symlink_to(Path(__file__).parents[2] / "scripts/codex_turn_reset.py")
+        env.update(
+            PATH=f"{binary}:{env['PATH']}",
+            LB_CODEX_BINARY=os.environ["LAB_CODEX"],
+            LB_RESET_PROVIDER="lab",
+            LB_RESET_BASE_URL=f"http://127.0.0.1:{relay.server_port}/backend-api/codex",
+            LB_RESET_KEY_FILE=str(key),
+        )
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
