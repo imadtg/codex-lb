@@ -952,14 +952,19 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
         assert error["type"] == "usage_limit_reached"
         assert error["code"] == ("insufficient_quota" if committed and route == NATIVE else "usage_limit_reached")
         assert error.get("resets_at") == (None if case == "no_reset" else early)
-    async with SessionLocal() as session:
-        reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()
-        # The refused attempt releases its reservation before recovery
-        # acquires another. Only successful turns can consume quota.
-        assert sum(r.status == "finalized" for r in reservations) == 1 + int(
-            case in ("healthy", "catalog", "web_history", "web_gap")
-        ), [r.status for r in reservations]
-        assert all(r.status in ("released", "finalized") for r in reservations)
+    # A bridge reader can publish its terminal before registering the detached
+    # settlement task. Observe committed rows through fresh snapshots in that gap.
+    async with asyncio.timeout(10):
+        while True:
+            async with SessionLocal() as session:
+                statuses = list(await session.scalars(select(ApiKeyUsageReservation.status)))
+            if not committed or "reserved" not in statuses:
+                break
+            await asyncio.sleep(0.05)
+    if committed:
+        assert len(statuses) == count + 1
+    assert statuses.count("finalized") == 1 + int(case in ("healthy", "catalog", "web_history", "web_gap")), statuses
+    assert set(statuses) <= {"released", "finalized"}, statuses
 
 
 @pytest.mark.parametrize("route", [NATIVE, "/v1/responses"])
