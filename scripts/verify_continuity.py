@@ -12,9 +12,19 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from scripts.compare_downstream import ROOT, git, isolated_env
+from scripts.virtual_lifecycle import client_paths
 
 CLIENT = "tests/integration/test_continuity_client.py"
-REQUIRED = {"single", "handoff", "stock-owner", "stock-early", "stock-silent", "stock-schedule", "stock-late"}
+REQUIRED = {
+    "single",
+    "handoff",
+    "disconnect",
+    "stock-owner",
+    "stock-silent",
+    "stock-schedule",
+    "stock-schedule-restart",
+    *client_paths(),
+}
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 
 
@@ -41,41 +51,50 @@ def stock() -> dict[str, str]:
                 "--tb=short",
                 "--show-capture=no",
                 "-k",
-                "stock or single or handoff",
+                "stock or single or handoff or disconnect",
                 f"--junitxml={xml}",
                 CLIENT,
             ],
             cwd=ROOT,
             env=env,
         )
-        outcomes = dict.fromkeys(REQUIRED, "missing")
-        if not xml.exists():
-            return outcomes
-        seen = set()
-        for case in ET.parse(xml).iter("testcase"):
-            name = case.attrib["name"].split("[")[-1].rstrip("]")
-            if name not in outcomes:
-                continue
-            if name in seen:
+        return stock_outcomes(xml, result.returncode)
+
+
+def stock_outcomes(xml: Path, exit_code: int) -> dict[str, str]:
+    outcomes = dict.fromkeys(REQUIRED, "missing")
+    if not xml.exists():
+        return outcomes
+    seen = set()
+    for case in ET.parse(xml).iter("testcase"):
+        name = case.attrib["name"].split("[")[-1].rstrip("]")
+        if name not in outcomes:
+            continue
+        if name in seen:
+            outcomes[name] = "inconclusive"
+            continue
+        seen.add(name)
+        if case.find("error") is not None or case.find("skipped") is not None:
+            outcomes[name] = "inconclusive"
+            continue
+        failure = case.find("failure")
+        if failure is not None:
+            message = failure.get("message", "")
+            if "terminal stream lost the measured reset" in message:
+                outcomes[name] = "wire_reset_mismatch"
+            elif "missed HTTP commitment boundary" in message:
                 outcomes[name] = "inconclusive"
-                continue
-            seen.add(name)
-            failure = case.find("failure")
-            if failure is not None:
-                message = failure.get("message", "")
-                if "failed to expose the resume deadline" in message:
-                    outcomes[name] = "missing_reset"
-                elif "T3 failed to start" in message or "TimeoutExpired" in message:
-                    outcomes[name] = "inconclusive"
-                else:
-                    outcomes[name] = "failed"
-            elif case.find("error") is not None or case.find("skipped") is not None:
+            elif "failed to expose the resume deadline" in message:
+                outcomes[name] = "missing_reset"
+            elif "T3 failed to start" in message or "TimeoutExpired" in message:
                 outcomes[name] = "inconclusive"
             else:
-                outcomes[name] = "passed"
-        if result.returncode and set(outcomes.values()) == {"passed"}:
-            outcomes["runner"] = "inconclusive"
-        return outcomes
+                outcomes[name] = "failed"
+        else:
+            outcomes[name] = "passed"
+    if exit_code and set(outcomes.values()) == {"passed"}:
+        outcomes["runner"] = "inconclusive"
+    return outcomes
 
 
 def client_version() -> str:
@@ -118,6 +137,7 @@ def main() -> int:
             ],
             "conversation": ["audit_conversation"],
             "handoffs": ["challenge_handoffs", "--ref", "b30c11cae^", *first],
+            "lifecycles": ["virtual_lifecycle"],
             "routes": ["virtual_routes", "--cover", *first],
         }
         for name, (driver, *options) in commands.items():

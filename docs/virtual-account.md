@@ -18,6 +18,7 @@ For a single layer, run one command at a time.
 uv run --frozen python -m scripts.audit_conversation --output /tmp/conversations.json
 uv run --frozen python -m scripts.audit_virtual_account --mutate --ref 373cf9d26 --ref '39c50e508^' --seeds 300 --length 128 --output /tmp/pool.json
 uv run --frozen python -m scripts.challenge_handoffs --ref 'b30c11cae^' --output /tmp/challenges.json
+uv run --frozen python -m scripts.virtual_lifecycle --output /tmp/lifecycles.json
 uv run --frozen python -m scripts.virtual_routes --cover --output /tmp/routes.json
 uv run --frozen python -m scripts.virtual_routes --first 15 --count 1 --output /tmp/replay.json
 uv run --frozen python -m scripts.verify_continuity --stock-only --out /tmp/stock-report
@@ -37,6 +38,25 @@ uv run --frozen python -m scripts.verify_continuity --stock-only --out /tmp/stoc
 uv run --frozen python -m scripts.audit_provider --confirm-free-accounts --client-version 0.179.0 --source 1 --report /tmp/probe.json
 uv run --frozen python -m scripts.audit_provider --client-version 0.179.0 --report /tmp/probe.json
 ```
+
+## Lifecycle schedules
+
+The [lifecycle generator](../scripts/virtual_lifecycle.py) enumerates event orderings at selected synchronization points. A timeout bounds a stuck test. It never proves that a particular race occurred. The full verifier requires this sweep and the separate packaged-client checks. Run the standalone lifecycle command above to investigate storage, stream isolation and quota handling without installing T3.
+
+- **Storage.** Cancel a background batch before writing or before acknowledgement, or allow it to finish. Insert a successor claim at every position or omit it. Repeat with an empty or previously written prefix in both storage formats. A second operation shares the queue. Check the settlement decision, reject stale finalization and reconstruct both histories through fresh SQLite connections.
+- **Overlapping streams.** Move the peer completion through every gap in a disconnect, return and completion sequence. Disconnect after creation or text on each HTTP route. The new request reuses the session identity. The fake provider sends the old terminal late. Check the delivered identities and deltas, exact dispatch count and reservation cleanup.
+- **Refusals.** Vary the identity headers, pool size, coded versus message-only errors and which side of HTTP commitment receives the last refusal. Direct HTTP checks wait for a real heartbeat on generic streams. Native streams can send headers without a heartbeat. No test expects an already committed HTTP status to change.
+- **Fault detection.** In isolated tests, discard a cancellation signal, truncate a recovered transcript or mislabel a response. Each challenge requires its own clean control and its designated assertion. Missing, repeated, skipped and broken cases cannot satisfy the gate.
+
+Each key in the JSON report is a pytest case name. To replay one schedule, select its exact node in an isolated environment. For example, with a disposable SQLite URL exported as both `CODEX_LB_TEST_DATABASE_URL` and `CODEX_LB_DATABASE_URL`:
+
+```sh
+uv run --frozen python -m pytest 'tests/integration/test_virtual_writes.py::test_write_schedule[chunks_v2-2-claim-cancel]'
+```
+
+The packaged-client matrix crosses silence, response creation and visible text with immediate and committed failures, with and without a disposable server restart between turns. It observes proxy ASGI delivery before the relay buffers the response. A further scheduled test restarts T3 after the failure and checks that the saved deadline still triggers exactly one continuation. A `wire_reset_mismatch` means the proxy terminal lacked the measured deadline or changed it. A `missing_reset` means the persisted T3 failure lacks a usable deadline after transport checks.
+
+These checks cover cooperative cancellation, fresh connections and orderly server restarts. They cannot establish behavior under power loss, arbitrary task scheduling, a physical phone disconnect or a live provider change.
 
 ## December 18 verification
 
@@ -77,4 +97,4 @@ Upstream now handles retiring sessions and repeated completed output. The fork u
 
 The 64 owner-loss combinations are joined by eight healthy-owner controls. They cross both identity forms and all four peer states on a matching warm session. The provider must receive exactly one request, on the original account, anchored to the prior response with only the new user message.
 
-Before removing the single-purpose completed-output test, we ran it and the generated healthy-owner case against the same three deliberate faults at the bridge boundary. Both passed without faults. Both failed when trimming returned the original suffix, when the follow-up was replaced, and when submission substituted a different response ID. This establishes coverage for that test only. The route gate still calls three handwritten witnesses directly, and it does not exercise a cancelled transcript write racing an owner change.
+Before removing the single-purpose completed-output test, we ran it and the generated healthy-owner case against the same three deliberate faults at the bridge boundary. Both passed without faults. Both failed when trimming returned the original suffix, when the follow-up was replaced, and when submission substituted a different response ID. This establishes coverage for that test only. The route gate still calls three handwritten witnesses directly. The separate lifecycle gate now exercises cancelled writes across ownership changes.

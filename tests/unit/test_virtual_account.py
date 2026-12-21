@@ -119,6 +119,7 @@ def test_full_gate_continues_after_failure_without_scoring_a_partial_run(monkeyp
         "scripts.audit_virtual_account",
         "scripts.audit_conversation",
         "scripts.challenge_handoffs",
+        "scripts.virtual_lifecycle",
         "scripts.virtual_routes",
         "scripts.audit_provider",
     ]
@@ -152,3 +153,49 @@ def test_route_gate_requires_one_success_per_witness():
     ET.SubElement(xml[0], "skipped")
     ET.SubElement(xml, "testcase", name=xml[1].attrib["name"])
     assert list(witness_results(xml).values()).count("failed_or_incomplete") == 2
+
+
+def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
+    import xml.etree.ElementTree as ET
+
+    from scripts.virtual_lifecycle import CHALLENGES, client_paths, results, stream_paths, write_paths
+
+    assert len(set(client_paths().values())) == 3 * 2 * 2
+    assert len(set(stream_paths().values())) == 2 * 2 * 4
+    assert len(set(write_paths().values())) == 2 * 2 * (3 + 4 + 4)
+    cases = ET.Element("testsuite")
+    expected = results(cases)
+    assert len(expected) == 44 + 16 + 16 + 3 and set(expected.values()) == {"missing"}
+    for name in expected:
+        ET.SubElement(cases, "testcase", name=name)
+    assert set(results(cases).values()) == {"passed"}
+    ET.SubElement(cases[0], "skipped")
+    ET.SubElement(cases, "testcase", name=cases[1].attrib["name"])
+    ET.SubElement(cases[2], "failure", message="unsafe settlement")
+    ET.SubElement(cases[3], "error")
+    outcomes = list(results(cases).values())
+    assert outcomes.count("inconclusive") == 3
+    assert outcomes.count("unsafe settlement") == 1
+    for challenge, (name, key) in CHALLENGES.items():
+        control = next(case for case in cases if case.get("name") == f"{name}[{key}]")
+        ET.SubElement(control, "failure", message="broken baseline")
+        assert results(cases)[challenge] == "inconclusive"
+
+
+def test_stock_gate_distinguishes_wire_and_client_failures(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    from scripts.verify_continuity import REQUIRED, stock_outcomes
+
+    xml = tmp_path / "cases.xml"
+    root = ET.Element("testsuite")
+    cases = {name: ET.SubElement(root, "testcase", name=f"test_current_client[{name}]") for name in REQUIRED}
+    ET.SubElement(cases["stock-late"], "failure", message="stock T3 failed to expose the resume deadline")
+    ET.SubElement(cases["stock-silent-committed"], "failure", message="terminal stream lost the measured reset")
+    ET.SubElement(cases["stock-early"], "failure", message="missed HTTP commitment boundary")
+    ET.ElementTree(root).write(xml)
+    outcomes = stock_outcomes(xml, 1)
+    assert outcomes["stock-late"] == "missing_reset"
+    assert outcomes["stock-silent-committed"] == "wire_reset_mismatch"
+    assert outcomes["stock-early"] == "inconclusive"
+    assert outcomes["stock-schedule-restart"] == "passed"

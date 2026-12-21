@@ -21,6 +21,7 @@ from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.usage.repository import UsageRepository
+from scripts.virtual_lifecycle import client_paths
 from tests.integration.test_downstream_continuity import (  # noqa: F401
     NATIVE,
     _cleanup_http_bridge_sessions,
@@ -74,6 +75,7 @@ env_key="LAB_KEY"
         cwd=tmp,
         env={
             **extra,
+            "GIT_ALLOW_PROTOCOL": "file",
             "HOME": str(tmp),
             "CODEX_HOME": str(tmp),
             "LAB_KEY": "fake",
@@ -171,11 +173,11 @@ env_key="LAB_KEY"
     "case",
     [
         "single",
-        "stock-early",
+        *client_paths(),
         "stock-owner",
         "stock-silent",
         "stock-schedule",
-        "stock-late",
+        "stock-schedule-restart",
         "spare",
         "accepted",
         "delayed",
@@ -196,6 +198,25 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
+    path = client_paths().get(case)
+    delivered = asyncio.Event()
+    committed = asyncio.Event()
+    release_order = []
+    if path and path.progress == "silent" and path.committed:
+        from app.modules.proxy import api
+        from tests.integration.test_http_responses_bridge import (
+            _install_proxy_settings,
+            _make_app_settings,
+            _make_dashboard_settings,
+        )
+
+        settings = _make_app_settings(enabled=True)
+        settings.sse_keepalive_interval_seconds = 1
+        monkeypatch.setattr(api, "get_settings", lambda: settings)
+        dashboard = _make_dashboard_settings()
+        dashboard.sse_keepalive_interval_seconds = 1
+        _install_proxy_settings(monkeypatch, app_settings=settings, dashboard_settings=dashboard)
+
     accounts = []
     single = case == "single" or (case.startswith("stock-") and case != "stock-owner")
     for i in range(1 if single else 2):
@@ -308,8 +329,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
                 return
             self.sent_text.append(text)
-            if case in (
-                "stock-late",
+            if (path and path.progress != "silent") or case in (
                 "accepted",
                 "delayed",
                 "visible",
@@ -325,7 +345,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                         ),
                     )
                 )
-            if case in ("stock-late", "visible", "turn-reset", "turn-reset-retry"):
+            if (path and path.progress == "visible") or case in ("visible", "turn-reset", "turn-reset-retry"):
                 frame = {
                     "type": "response.output_text.delta",
                     "item_id": "msg_early",
@@ -334,7 +354,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     "delta": "partial",
                 }
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
-            reset = int(time.time()) + (15 if case == "stock-schedule" else 3600)
+            reset = int(time.time()) + (20 if case.startswith("stock-schedule") else 3600)
             if case.startswith("stock-"):
                 deadlines.append(reset)
             err = openai_error(
@@ -349,15 +369,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
 
         async def receive(self):
             frame = await super().receive()
+            if path and path.committed and frame.text and json.loads(frame.text)["type"] == "error":
+                await asyncio.wait_for(delivered.wait(), timeout=25)
+            if path and frame.text and json.loads(frame.text)["type"] == "error":
+                release_order.append(committed.is_set())
             if case == "stock-silent" and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.sleep(5)
             if case == "delayed" and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.sleep(0.15)
-            if (
-                case in ("stock-late", "turn-reset", "turn-reset-retry")
-                and frame.text
-                and json.loads(frame.text)["type"] == "error"
-            ):
+            if case in ("turn-reset", "turn-reset-retry") and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.sleep(0.65)
             return frame
 
@@ -414,7 +434,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             }
             headers["Authorization"] = "Bearer " + key["key"]
             r = asyncio.run_coroutine_threadsafe(client.post(NATIVE, content=body, headers=headers), loop).result(34)
-            if case == "stock-late":
+            if path and b"Say OK again." in body:
                 from scripts.continuity_lab import decode
 
                 for frame in decode(r.status_code, r.text)[1]:
@@ -431,7 +451,31 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             self.end_headers()
             self.wfile.write(r.content)
 
-    async with _client_reporting_committed_stream_failures(app_instance) as client:
+    async def observe(scope, receive, send):
+        # Only the target request may unlock its provider. Title generation
+        # and the first successful turn can also commit headers.
+        target = False
+
+        async def incoming():
+            nonlocal target
+            message = await receive()
+            target |= b"Say OK again." in message.get("body", b"")
+            return message
+
+        async def outgoing(message):
+            await send(message)
+            if path and target and message["type"] == "http.response.start":
+                committed.set()
+                if path.progress == "silent":
+                    delivered.set()
+            if path and target and path.progress != "silent" and message["type"] == "http.response.body":
+                marker = {"created": b"response.created", "visible": b"response.output_text.delta"}[path.progress]
+                if marker in message["body"]:
+                    delivered.set()
+
+        await app_instance(scope, incoming, outgoing)
+
+    async with _client_reporting_committed_stream_failures(observe) as client:
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay) as srv:
             th = threading.Thread(target=srv.serve_forever, daemon=True)
             th.start()
@@ -439,7 +483,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 if case.startswith("stock-"):
                     from tests.integration.stock_t3 import stock_t3
 
-                    failure, observed_ms = await asyncio.to_thread(stock_t3, srv, tmp_path, case)
+                    failure, observed_ms = await asyncio.to_thread(
+                        stock_t3, srv, tmp_path, case, restart=bool(path and path.restart)
+                    )
                 else:
                     err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
             finally:
@@ -458,8 +504,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
         if case == "stock-silent":
             assert posts.count(429) == 1, "committed before the first heartbeat"
-        if case == "stock-late":
-            assert terminal_resets == [("usage_limit_reached", "insufficient_quota", deadlines[0])]
+        if path:
+            assert release_order == [path.committed], "missed HTTP commitment boundary"
+        if path and path.progress == "silent" and not path.committed:
+            assert posts.count(429) == 1
+        elif path:
+            assert delivered.is_set()
+            assert [(kind, code) for kind, code, _ in terminal_resets] == [
+                ("usage_limit_reached", "insufficient_quota")
+            ]
         reset_at = failure.get("resetAt")
         print(case, "T3 reset present", bool(reset_at), "scheduled dispatches", len(due))
         if os.getenv("LAB_T3"):
@@ -474,10 +527,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 check=True,
                 timeout=15,
             )
+        if terminal_resets:
+            assert terminal_resets[0][2] == deadlines[0], "terminal stream lost the measured reset"
         assert reset_at, "stock T3 failed to expose the resume deadline"
         actual = datetime.fromisoformat(reset_at).timestamp()
         assert 0 <= actual - deadlines[0] <= 60
-        if case == "stock-schedule":
+        if case.startswith("stock-schedule"):
             assert len(due) == 1 and due[0] >= actual
         return
     if case == "handoff":

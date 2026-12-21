@@ -856,3 +856,9 @@ A continuity refusal and an empty account pool can coexist. Deciding whether ano
 ## Native replay after the upstream bridge integration
 
 Plain developer messages now remain in input across turns. Preserve their order at a verified model switch. The previous model's input proof can establish transcript completeness without making the previous socket usable. Keep same-attempt event context identity stable through owner epoch changes so a failed in-flight write cannot make a partial spool look complete. See the [virtual account checks](../../../docs/virtual-account.md).
+
+## Offline lifecycle verification
+
+The [verification contract](spec.md#requirement-verify-continuity-across-interrupted-lifecycles) distinguishes a committed storage write from a confirmed one. For example, a writer can lose the acknowledgement after SQLite has accepted a batch. A subsequent lease change cannot prove that the reader saw a complete turn. The verifier pauses at those boundaries and reads back over new connections.
+
+HTTP commitment and provider acceptance are independent too. A generic client may see a heartbeat ahead of a refusal, and a native stream may start with headers alone. Releasing the refusal on the observed event avoids inferring delivery from a sleep. The packaged server checks include a restart in an isolated home. These schedules cover selected barriers and graceful restarts. Power loss, device behavior and external provider reliability remain separate questions.
