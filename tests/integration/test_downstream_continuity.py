@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -720,7 +721,25 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     ],
 )
 async def test_codex_quota_followup(async_client, app_instance, monkeypatch, route, case):
-    _install_bridge_settings(monkeypatch, enabled=True)
+    await exercise_quota_followup(async_client, app_instance, monkeypatch, route, case, committed=False)
+
+
+async def exercise_quota_followup(async_client, app_instance, monkeypatch, route, case, *, committed):
+    from app.modules.proxy import api
+
+    # Pin the ordering instead of testing how quickly the host can persist two attempts.
+    monkeypatch.setattr(api, "_HTTP_BRIDGE_STARTUP_ERROR_PROBE_SECONDS", 0.05 if committed else 15.0)
+    started = asyncio.Event()
+    if committed:
+        settings = _make_app_settings(enabled=True)
+        settings.sse_keepalive_interval_seconds = 1
+        monkeypatch.setattr(api, "get_settings", lambda: settings)
+        dashboard = _make_dashboard_settings()
+        dashboard.sse_keepalive_interval_seconds = 1
+        _install_proxy_settings(monkeypatch, app_settings=settings, dashboard_settings=dashboard)
+    else:
+        _install_bridge_settings(monkeypatch, enabled=True)
+
     count = 1 if case == "single" else 2
     for i in range(count):
         await _import_account(async_client, f"quota{i}", f"quota{i}@example.com")
@@ -740,6 +759,8 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
             if len(seen) == 3 and case in ("healthy", "catalog", "web_history", "web_gap"):
                 return await super().send_text(text)
             self.sent_text.append(text)
+            if committed and len(seen) == count + 1:
+                await asyncio.wait_for(started.wait(), timeout=12)
             detail = {"type": "usage_limit_reached", "code": "usage_limit_reached", "message": "Window exhausted"}
             if case != "no_reset":
                 detail["resets_at"] = resets[len(seen) - 2]
@@ -783,11 +804,11 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     }
     search = {"type": "web_search", "external_web_access": False}
 
-    async def send(items, metadata):
+    async def send(client, items, metadata):
         fallback = case == "catalog" and metadata["turn_id"] == "two"
         if fallback:
             items = [{**base, "id": "msg_copy"}, *items]
-        return await async_client.post(
+        return await client.post(
             route,
             headers={
                 "session-id": "s",
@@ -822,7 +843,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
             base,
             *history,
         ]
-    first = _completed(await send(history, metadata))
+    first = _completed(await send(async_client, history, metadata))
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     metadata["turn_id"] = "two"
     if case == "malformed":
@@ -851,7 +872,20 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         if case == "web_bound":
             gap["file_id"] = "file_private"
         history[1:1] = [records[0], gap, {**gap, "id": "ws_more"}]
-    result = await send(history, metadata)
+    if committed:
+
+        async def observe(scope, receive, send_event):
+            async def outgoing(message):
+                await send_event(message)
+                if message["type"] == "http.response.start":
+                    started.set()
+
+            await app_instance(scope, receive, outgoing)
+
+        async with _client_reporting_committed_stream_failures(observe) as observed_client:
+            result = await send(observed_client, history, metadata)
+    else:
+        result = await send(async_client, history, metadata)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     assert seen[0][0] == seen[1][0]
     # A bound record blocks both paths. /v1 also lacks native Codex session affinity.
@@ -906,9 +940,17 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
         assert error["code"] == "invalid_request_error"
         assert "resets_at" not in error
     else:
-        assert result.status_code == 429, result.text
-        error = result.json()["error"]
-        assert error["code"] == error["type"] == "usage_limit_reached"
+        if committed:
+            assert started.is_set() and result.status_code == 200
+            events = [e for e in _extract_events(result.text.splitlines()) if e["type"] != "codex.keepalive"]
+            expected = ["response.failed"] if route == NATIVE else ["response.created", "response.failed"]
+            assert [e["type"] for e in events] == expected
+            error = events[-1]["response"]["error"]
+        else:
+            assert result.status_code == 429, result.text
+            error = result.json()["error"]
+        assert error["type"] == "usage_limit_reached"
+        assert error["code"] == ("insufficient_quota" if committed and route == NATIVE else "usage_limit_reached")
         assert error.get("resets_at") == (None if case == "no_reset" else early)
     async with SessionLocal() as session:
         reservations = (await session.execute(select(ApiKeyUsageReservation))).scalars().all()

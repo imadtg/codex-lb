@@ -11,9 +11,14 @@ import app.modules.proxy.service as proxy
 from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from scripts.continuity_lab import decode
-from scripts.virtual_lifecycle import refusal_paths
+from scripts.virtual_lifecycle import committed_bridge_paths, refusal_paths
 from tests.integration.model_source_helpers import _AsgiStream
-from tests.integration.test_downstream_continuity import NATIVE, _import_account
+from tests.integration.test_downstream_continuity import (
+    NATIVE,
+    _cleanup_http_bridge_sessions,  # noqa: F401
+    _import_account,
+    exercise_quota_followup,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -100,3 +105,10 @@ async def test_refusal_schedule(app_instance, async_client, monkeypatch, name):
         release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("name", committed_bridge_paths())
+async def test_committed_bridge_schedule(app_instance, async_client, monkeypatch, name):
+    route, case = committed_bridge_paths()[name]
+    url = NATIVE if route == "native" else "/v1/responses"
+    await exercise_quota_followup(async_client, app_instance, monkeypatch, url, case, committed=True)

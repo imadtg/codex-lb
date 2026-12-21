@@ -81,6 +81,16 @@ def stream_paths() -> dict[str, StreamPath]:
     return paths
 
 
+def committed_bridge_paths():
+    """Cross a real bridge pool walk with each kind of terminal quota evidence."""
+    return {
+        f"{route}-{case}": (route, case)
+        for route, case in product(
+            ("native", "v1"), ("single", "earlier_owner", "earlier_spare", "type_only", "message_only", "no_reset")
+        )
+    }
+
+
 def refusal_paths():
     """Hold the last provider at each side of HTTP commitment, including a pool walk."""
     return {
@@ -103,6 +113,7 @@ def results(root: ET.Element) -> dict[str, str]:
         "test_write_schedule": write_paths(),
         "test_stream_schedule": stream_paths(),
         "test_refusal_schedule": refusal_paths(),
+        "test_committed_bridge_schedule": committed_bridge_paths(),
     }
     outcomes = {f"{name}[{key}]": "missing" for name, paths in expected.items() for key in paths}
     outcomes.update(dict.fromkeys(CHALLENGES, "missing"))
