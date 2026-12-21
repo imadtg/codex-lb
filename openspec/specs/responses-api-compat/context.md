@@ -14,7 +14,11 @@ Each attempt records its own usage and health. A caller waiting for the first el
 
 Before HTTP headers are committed, Codex recognizes a typed usage-limit 429 and can report the reset time. After commitment, Codex retries a rate-limit stream error even after creation. The native terminal quota code stops that retry. The SSE event retains its numeric reset, but an app-server consumer may still need an independent usage snapshot to schedule a resume.
 
-The subscription stream normalizes raised errors and terminal frames using the same evidence rules. Only a measured reset can populate a turn receipt. HTTP can commit before the upstream creates a response, so the request scope identifies a silent refusal. After creation, a conflicting response ID excludes the receipt. A subscribed client retains the ordinary wait for the first heartbeat during silence and skips the extra post-creation wait. The [optional stdio launcher](../../../docs/continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) restores the deadline when Codex discards it.
+The subscription stream normalizes raised errors and terminal frames using the same evidence rules. Only a measured reset can populate a turn receipt. HTTP can commit before the upstream creates a response, so the request scope identifies a silent refusal. After creation, a conflicting response ID excludes the receipt. An exception without an ID belongs to the stream that raised it. Reusing the creation ID avoids manufacturing a conflict during conversion. A subscribed client retains the ordinary wait for the first heartbeat during silence and skips the extra post-creation wait. The [optional stdio launcher](../../../docs/continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) restores the deadline when Codex discards it.
+
+## Checking continuity decisions
+
+The [offline lab](../../../docs/virtual-account.md#fast-decision-and-stream-checks) separates fast checks of selection, replay and error conversion from slower HTTP, storage and client tests. A generated turn can expose a lost response ID within a single process. It takes an authorized HTTP request to demonstrate that the caller can retrieve the resulting reset. Historical controls establish sensitivity to specific failures. The distribution of generated events does not estimate production failure rates.
 
 ## Idle Codex upstream loss
 

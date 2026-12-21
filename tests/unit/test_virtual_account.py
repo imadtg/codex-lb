@@ -118,6 +118,7 @@ def test_full_gate_continues_after_failure_without_scoring_a_partial_run(monkeyp
     assert drivers == [
         "scripts.audit_virtual_account",
         "scripts.audit_conversation",
+        "scripts.audit_stress",
         "scripts.challenge_handoffs",
         "scripts.virtual_lifecycle",
         "scripts.virtual_routes",
@@ -199,3 +200,46 @@ def test_stock_gate_distinguishes_wire_and_client_failures(tmp_path):
     assert outcomes["stock-silent-committed"] == "wire_reset_mismatch"
     assert outcomes["stock-early"] == "inconclusive"
     assert outcomes["stock-schedule-restart"] == "passed"
+
+
+def test_stress_control_requires_the_expected_witness_and_complete_matrix():
+    from scripts.audit_stress import score
+
+    row = {"counts": {"streams": 1800}, "violations": {"class": ["stream", 3]}}
+    assert score(row, "stream", {"class"}, 0, 1) == "detected"
+    assert score(row, "stream", {"class", "deadline"}, 0, 1) == "survived"
+    assert score(row, "stream", {"class"}, 0, 2) == "inconclusive"
+    assert score({**row, "counts": {"streams": 1799}}, "stream", {"class"}, 0, 1) == "inconclusive"
+    baseline = {"counts": {"core": 240, "streams": 1800, "dispatch": 50}, "violations": {}}
+    assert score(baseline, "all", set(), 51, 0) == "inconclusive"
+    assert score(baseline, "all", set(), 50, 0, require_activity=True) == "inconclusive"
+    assert score(baseline, "all", set(), 50, 0) == "clean"
+
+
+@pytest.mark.parametrize("seed", [670000, 807000, 927194])
+def test_stress_detects_truncation_beyond_the_small_graph(monkeypatch, seed):
+    from collections import Counter
+    from dataclasses import replace
+
+    from scripts import stress_decisions as lab
+
+    original = lab.decide_relocation
+
+    def truncated(request):
+        verdict = original(request)
+        if verdict.movable and verdict.body:
+            items = verdict.body["input"]
+            if isinstance(items, list) and len(items) >= 24:
+                return replace(verdict, body={**verdict.body, "input": items[1:]})
+        return verdict
+
+    counts, errors = Counter(), {}
+    lab.sequence(seed, 512, counts, errors)
+    assert counts["continued"] and not errors
+    monkeypatch.setattr(lab, "decide_relocation", truncated)
+    lab.sequence(seed, 512, Counter(), errors)
+    failed_seed, step = errors["changed_history"]
+    assert failed_seed == seed
+    replay = {}
+    lab.sequence(failed_seed, step + 1, Counter(), replay)
+    assert replay == errors

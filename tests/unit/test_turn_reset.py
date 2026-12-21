@@ -66,37 +66,9 @@ def test_launcher_passthrough_and_read_failure(tmp_path):
         assert enrich(line, lambda *_: pytest.fail()) == line
 
 
-@pytest.mark.parametrize("code", ["rate_limit_exceeded", "invalid_request_error", "usage_limit_reached", None])
-async def test_committed_subscription_classification_is_scoped(code):
-    from app.core.utils.sse import format_sse_event, parse_sse_data_json
-    from app.modules.proxy.api import _normalize_public_responses_stream
+async def test_committed_subscription_classification_is_scoped():
+    from scripts.stress_decisions import run
 
-    clock = VirtualClock()
-    detail = {"message": "The usage limit has been reached", "param": "model", "resets_in_seconds": 120}
-    if code:
-        detail["code"] = code
-    failure = {"type": "response.failed", "response": {"id": "r", "error": detail}}
-
-    async def frames():
-        yield format_sse_event(failure)
-
-    for subscription in (True, False):
-        frame, done = [
-            line
-            async for line in _normalize_public_responses_stream(
-                frames(), clock=clock, subscription_stream=subscription, enforce_openai_sdk_contract=False
-            )
-        ]
-        assert done.strip() == "data: [DONE]"
-        parsed = parse_sse_data_json(frame)
-        assert parsed is not None and parsed["type"] == "response.failed"
-        response = parsed["response"]
-        assert isinstance(response, dict)
-        error = response["error"]
-        assert isinstance(error, dict)
-        if subscription and code in ("usage_limit_reached", None):
-            assert error["type"] == error["code"] == "usage_limit_reached"
-            assert error["resets_at"] == int(clock.time()) + 120
-            assert error["param"] == "model" and error["message"] == detail["message"]
-        else:
-            assert error == detail
+    result = await run("stream", 0, 0, 0)
+    assert result["counts"]["streams"] == 1800
+    assert not result["violations"], result["violations"]

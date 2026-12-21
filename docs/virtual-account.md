@@ -15,6 +15,7 @@ Use a new output directory per run. The summary fails on missing client prerequi
 For a single layer, run one command at a time.
 
 ```sh
+uv run --frozen python -m scripts.audit_stress --controls --first 670000 --output /tmp/stress.json
 uv run --frozen python -m scripts.audit_conversation --output /tmp/conversations.json
 uv run --frozen python -m scripts.audit_virtual_account --mutate --ref 373cf9d26 --ref '39c50e508^' --seeds 300 --length 128 --output /tmp/pool.json
 uv run --frozen python -m scripts.challenge_handoffs --ref 'b30c11cae^' --output /tmp/challenges.json
@@ -26,6 +27,17 @@ uv run --frozen python -m scripts.verify_continuity --stock-only --turn-reset --
 ```
 
 The second client command runs the packaged T3 server with the [optional reset launcher](continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) on its private PATH. Its report labels the run and prefixes the checks with `launcher:`. Only the T3 cases use the adapter. The full gate always runs the stock client.
+
+## Fast decision and stream checks
+
+The [stress runner](../scripts/audit_stress.py) starts an isolated Python process with synthetic state. By default 512 seeds drive 1,024 uncached selections each. Vary `--first` to sample new sequences. To replay a reported seed and zero-based step, set `--first` to that seed, `--seeds 1` and `--length` to the step plus one. The deterministic matrices run even on a single-seed replay.
+
+- The [sequence generator](../scripts/stress_decisions.py) updates one to eight members. It preferentially exhausts the last selected member and combines the resulting spare capacity with a generated history and ownership constraints. A successful handoff carries the checked transcript into subsequent attempts. The report separates selections (dispatch, stop or quota), attempted moves and continued histories. The same step can contribute to several counts.
+- The fixed replay matrix crosses transport, web action, tool settlement and client metadata. A separate rejection check protects compaction when the reasoning digest also matches.
+- The [stream generator](../scripts/stress_streams.py) feeds real conversion and serialization functions after HTTP commitment. It crosses progress, error source, response identity, classification, deadline evidence and client contract. Unsubscribed passthrough controls check untouched provider failures. A stream witness contains the axis values. A core witness indexes the replay matrix.
+- With `--controls`, the candidate must exercise all three selection outcomes and continue across an account change. The same fixed matrices then run against six local historical builds. Only the expected failures count. A missing snapshot, incomplete matrix or execution failure cannot pass. Change the random seed to challenge long histories independently of those fixed controls.
+
+These counts measure calls to production code. They cannot be converted to years of normal use. The test supplies a verified prefix and simulated provider events. Persistence, actual dispatch, network timing, reset authorization and client behavior need separate checks. Retire a handwritten check only after preserving its assertions at the same boundary and showing that the generator detects the same faults.
 
 ## What each result establishes
 

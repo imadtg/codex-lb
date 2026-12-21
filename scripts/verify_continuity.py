@@ -141,6 +141,7 @@ def main() -> int:
                 *first,
             ],
             "conversation": ["audit_conversation"],
+            "stress": ["audit_stress", "--controls", *first],
             "handoffs": ["challenge_handoffs", "--ref", "b30c11cae^", *first],
             "lifecycles": ["virtual_lifecycle"],
             "routes": ["virtual_routes", "--cover", *first],

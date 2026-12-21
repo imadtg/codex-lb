@@ -47,6 +47,7 @@ def encode(index: int, member: Member, now: int) -> AccountState:
 class Adapter:
     def __init__(self, pool: Pool):
         self.now = START
+        self.selected: int | None = None
         self.rows = [encode(i, m, self.now) for i, m in enumerate(pool)]
 
     def step(self, pool: Pool, action: str) -> tuple[str, str | None]:
@@ -65,6 +66,7 @@ class Adapter:
             self.rows[i] = encode(i, pool[i], self.now)
         wanted = predict(pool)
         result = select_account(self.rows, now=self.now, routing_strategy="round_robin")
+        self.selected = int(result.account.account_id) if result.account else None
         if result.account:
             if int(result.account.account_id) not in wanted.allowed:
                 return "dispatch", "forbidden_dispatch"

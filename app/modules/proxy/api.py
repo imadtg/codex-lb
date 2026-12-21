@@ -8969,8 +8969,13 @@ async def _stream_response_error_events(
             return
         await cleanup.release(action="responses stream cleanup")
 
+    created_id: str | None = None
     try:
         async for line in stream:
+            if created_id is None:
+                event = _parse_sse_payload(line)
+                if event is not None and event.get("type") == "response.created":
+                    created_id = _response_id_from_event_payload(event)
             yield line
     except ProxyResponseError as exc:
         await release_owned_reservation()
@@ -8988,7 +8993,7 @@ async def _stream_response_error_events(
         if isinstance(exc.payload, dict):
             response_id = _response_id_from_event_payload(cast(dict[str, JsonValue], exc.payload))
         if response_id is None:
-            response_id = f"resp_{uuid4().hex}"
+            response_id = created_id or f"resp_{uuid4().hex}"
         _, envelope = _mask_previous_response_not_found_error(
             envelope,
             default_status=exc.status_code,
