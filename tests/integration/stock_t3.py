@@ -11,6 +11,29 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 
+def check_conversation(runs, items, *, completes, resumed=False):
+    """Judge the final T3 transcript, including earlier turns that could have been overwritten."""
+    expected = ["completed", "completed" if completes else "failed"]
+    if resumed:
+        expected.append("completed")
+    assert [run["status"] for run in runs] == expected, "unexpected T3 turn status"
+    errors = [item for item in items if item["type"] == "error" or item.get("failure")]
+    assert [item["runId"] for item in errors] == ([] if completes else [runs[1]["id"]]), "unexpected T3 error"
+    replies = [
+        (item["runId"], item.get("text"), item.get("status"), item.get("streaming"))
+        for item in items
+        if item["type"] == "assistant_message" and item.get("phase") == "final_answer"
+    ]
+    assert replies == [(run["id"], "OK", "completed", False) for run in runs if run["status"] == "completed"], (
+        "missing, duplicated or incorrect T3 answer"
+    )
+    if completes:
+        return None
+    failure = errors[0].get("failure") or {}
+    assert failure.get("class") == "usage_limit" and failure.get("code") == "usageLimitExceeded", "unexpected T3 error"
+    return failure
+
+
 def stock_t3(relay, tmp, case, *, completes, restart=False, turn_reset=False):
     exe = os.environ["LAB_SERVER"]
     project = tmp / "project"
@@ -65,6 +88,8 @@ args=["fake"]
         result = subprocess.run(
             [exe, *args, "--base-dir", str(base)], cwd=project, env=env, timeout=90, capture_output=True, text=True
         )
+        if args[0] == "thread" and result.returncode in (0, 1):
+            assert result.returncode == expected, "unexpected T3 turn status"
         assert result.returncode == expected, (args[0:2], result.returncode, result.stderr[:300], result.stdout[:300])
         return result.stdout
 
@@ -123,31 +148,23 @@ args=["fake"]
             running.close()
             running.enter_context(server())
         with closing(sqlite3.connect((state / "statev2.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
-            rows = db.execute(
-                "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=?", (tid,)
-            )
-            failures = [item["failure"] for (text,) in rows if "failure" in (item := json.loads(text))]
-            if completes:
-                runs = db.execute(
-                    "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal",
+
+            def projection(table):
+                rows = db.execute(
+                    f"SELECT payload_json FROM orchestration_v2_projection_{table} WHERE thread_id=? ORDER BY ordinal",
                     (tid,),
                 )
-                assert [json.loads(r[0])["status"] for r in runs] == ["completed", "completed"]
-                assert not failures
-                return None, int(time.time() * 1000)
-            (failure,) = failures
+                return [json.loads(row[0]) for row in rows]
+
             observed_ms = int(time.time() * 1000)
+            failure = check_conversation(projection("runs"), projection("turn_items"), completes=completes)
             if scheduled:
-                assert failure.get("resetAt")
+                assert failure and failure.get("resetAt"), "stock T3 failed to expose the resume deadline"
                 deadline = time.monotonic() + 105
                 while time.monotonic() < deadline:
-                    runs = db.execute(
-                        "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal",
-                        (tid,),
-                    ).fetchall()
-                    statuses = [json.loads(r[0])["status"] for r in runs]
-                    if len(statuses) >= 3 and statuses[-1] not in ("running", "queued", "starting"):
+                    runs = projection("runs")
+                    if len(runs) >= 3 and runs[-1]["status"] not in ("running", "queued", "starting"):
                         break
                     time.sleep(0.4)
-                assert statuses == ["completed", "failed", "completed"]
+                assert check_conversation(runs, projection("turn_items"), completes=False, resumed=True) == failure
             return failure, observed_ms

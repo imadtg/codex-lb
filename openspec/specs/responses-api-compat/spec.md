@@ -13648,6 +13648,12 @@ The offline verifier SHALL exercise transaction cancellation, response interrupt
 - **WHEN** a disposable packaged client loses its connection before dispatch
 - **THEN** the verifier observes the retry, checks provider attempts and verifies the persisted turn outcome
 
+#### Scenario: Packaged conversation outcome
+- **WHEN** the verifier runs a packaged T3 conversation
+- **THEN** it MUST report the client outcome first, require exactly one expected final reply per completed turn and reject unexpected errors
+- **AND** exhaustion MUST produce a usage failure on the refused turn with the first usable deadline or its stock next-minute representation and a working recovery action
+- **AND** missing evidence or independent safety failures MUST prevent an overall pass
+
 #### Scenario: Measuring detection
 - **WHEN** a campaign compares its results with a fixed fault set
 - **THEN** only an observed injection with a passing control and explicit failed check counts as detection

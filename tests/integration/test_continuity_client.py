@@ -191,7 +191,7 @@ env_key="LAB_KEY"
         "disconnect",
     ],
 )
-async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case):
+async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case, request):
     if case.startswith("stock-") and not os.getenv("LAB_SERVER"):
         pytest.skip("packaged lab server required")
 
@@ -314,7 +314,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 assert frame_text is not None
                 done = json.loads(frame_text)
                 item = done["response"]["output"][0]
-                item.update(id="msg_lab", phase="final_answer", status="completed")
+                item.update(id="msg_" + done["response"]["id"], phase="final_answer", status="completed")
                 item.update(metadata={}, internal_chat_message_metadata_passthrough={"turn_id": "test"})
                 item["content"][0].update(annotations=[], logprobs=[])
                 await self._messages.put(created)
@@ -326,14 +326,14 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     },
                     {
                         "type": "response.content_part.added",
-                        "item_id": "msg_lab",
+                        "item_id": item["id"],
                         "output_index": 0,
                         "content_index": 0,
                         "part": {"type": "output_text", "text": ""},
                     },
                     {
                         "type": "response.output_text.delta",
-                        "item_id": "msg_lab",
+                        "item_id": item["id"],
                         "output_index": 0,
                         "content_index": 0,
                         "delta": item["content"][0]["text"],
@@ -522,6 +522,36 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 await asyncio.to_thread(srv.shutdown)
                 th.join()
                 print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
+    if case.startswith("stock-"):
+        if not completes:
+            from datetime import datetime
+
+            assert deadlines, "missing provider deadline"
+            expected = min(openings) if pool else deadlines[0]
+            if terminal_resets:
+                request.node.user_properties.append(("stream_reset_matches", str(terminal_resets[0][2] == expected)))
+            reset_at = failure.get("resetAt")
+            print(case, "T3 reset present", bool(reset_at), "scheduled dispatches", len(due))
+            if os.getenv("LAB_T3"):
+                subprocess.run(
+                    [
+                        os.environ["LAB_BUN"],
+                        str(Path(__file__).parents[2] / "scripts/check_t3_recovery.ts"),
+                        os.environ["LAB_T3"],
+                    ],
+                    input=json.dumps({"case": case, "projection": failure, "observedMs": observed_ms}),
+                    text=True,
+                    check=True,
+                    timeout=15,
+                )
+            assert reset_at, "stock T3 failed to expose the resume deadline"
+            actual = datetime.fromisoformat(reset_at).timestamp()
+            # Codex can send only text. T3 schedules the first minute past the printed one.
+            assert actual in (expected, (expected // 60 + 1) * 60), "T3 selected the wrong reset"
+            if case.startswith("stock-schedule"):
+                assert len(due) == 1 and due[0] >= actual, "incorrect T3 resume dispatch"
+        request.node.user_properties.append(("client_outcome", "passed"))
+
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
     if pool:
         assert len(attempts) == len({account for account, _ in attempts}) == len(pool)
@@ -540,16 +570,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         assert not reads and not failure
         return
     if case.startswith("stock-"):
-        from datetime import datetime
-
         if case == "stock-owner":
             assert not refusals and posts.count(429) == 1 and 502 not in posts
         else:
             assert len(refusals) == (len(pool) or 1)
         assert len(deadlines) == (len(pool) or 1)
-        expected = min(openings) if pool else deadlines[0]
         assert reads == ([200] if turn_reset and terminal_resets else [])
-        assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
         if case == "stock-silent":
             assert posts.count(429) == 1, "committed before the first heartbeat"
         if path:
@@ -561,33 +587,10 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             assert [(kind, code) for kind, code, _ in terminal_resets] == [
                 ("usage_limit_reached", "insufficient_quota")
             ]
-        reset_at = failure.get("resetAt")
-        print(case, "T3 reset present", bool(reset_at), "scheduled dispatches", len(due))
-        if os.getenv("LAB_T3"):
-            subprocess.run(
-                [
-                    os.environ["LAB_BUN"],
-                    str(Path(__file__).parents[2] / "scripts/check_t3_recovery.ts"),
-                    os.environ["LAB_T3"],
-                ],
-                input=json.dumps({"case": case, "projection": failure, "observedMs": observed_ms}),
-                text=True,
-                check=True,
-                timeout=15,
-            )
         if terminal_resets:
             assert terminal_resets[0][2] == expected, "terminal stream lost the measured reset"
-        assert reset_at, "stock T3 failed to expose the resume deadline"
-        actual = datetime.fromisoformat(reset_at).timestamp()
         if pool:
             assert public_resets == [expected], "proxy selected the wrong pool reset"
-            # A structured reset can carry seconds. The stock text fallback
-            # loses them and schedules the first minute past the printed one.
-            assert actual in (expected, (expected // 60 + 1) * 60), "T3 selected the wrong pool reset"
-        else:
-            assert 0 <= actual - expected <= 60
-        if case.startswith("stock-schedule"):
-            assert len(due) == 1 and due[0] >= actual
         return
     if case == "handoff":
         assert posts == [200] * 3 and not err

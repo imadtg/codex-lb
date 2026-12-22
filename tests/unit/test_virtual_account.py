@@ -104,13 +104,16 @@ def test_full_gate_continues_after_failure_without_scoring_a_partial_run(monkeyp
     drivers = []
 
     def fake(cmd, **kwargs):
+        assert json.loads((out / "clients.json").read_text())["verdict"] == "failed"
         if cmd[2] == "scripts.audit_provider":
             assert cmd[-2:] == ["--client-version", "0.179.0"]
         drivers.append(cmd[2])
         return subprocess.CompletedProcess(cmd, int(cmd[2] == "scripts.virtual_routes"), "", "")
 
     monkeypatch.setattr(verify_continuity, "git", lambda *args: b"test-build")
-    monkeypatch.setattr(verify_continuity, "stock", lambda: {"stock-late": "missing_reset"})
+    monkeypatch.setattr(
+        verify_continuity, "stock", lambda: {"stock-late": "missing_reset", "client:stock-late": "missing_reset"}
+    )
     monkeypatch.setattr(subprocess, "run", fake)
     out = tmp_path / "reports"
     monkeypatch.setattr(sys, "argv", ["verify", "--out", str(out), "--provider", str(tmp_path / "report.json")])
@@ -216,6 +219,13 @@ def test_stock_gate_distinguishes_wire_and_client_failures(tmp_path):
     xml = tmp_path / "cases.xml"
     root = ET.Element("testsuite")
     cases = {name: ET.SubElement(root, "testcase", name=f"test_current_client[{name}]") for name in REQUIRED}
+    for name in ("stock-schedule-restart", "stock-transfer", "stock-silent-committed"):
+        ET.SubElement(ET.SubElement(cases[name], "properties"), "property", name="client_outcome", value="passed")
+    ET.SubElement(
+        ET.SubElement(cases["stock-late"], "properties"), "property", name="stream_reset_matches", value="True"
+    )
+    ET.SubElement(cases["stock-transfer"], "failure", message="lost history")
+    ET.SubElement(cases["stock-pool-reset-0"], "failure", message="T3 selected the wrong reset")
     ET.SubElement(cases["stock-late"], "failure", message="stock T3 failed to expose the resume deadline")
     ET.SubElement(cases["stock-silent-committed"], "failure", message="terminal stream lost the measured reset")
     ET.SubElement(cases["stock-early"], "failure", message="missed HTTP commitment boundary")
@@ -225,6 +235,51 @@ def test_stock_gate_distinguishes_wire_and_client_failures(tmp_path):
     assert outcomes["stock-silent-committed"] == "wire_reset_mismatch"
     assert outcomes["stock-early"] == "inconclusive"
     assert outcomes["stock-schedule-restart"] == "passed"
+    assert outcomes["client:stock-transfer"] == "passed" and outcomes["stock-transfer"] == "failed"
+    assert outcomes["client:stock-late"] == "missing_reset" and outcomes["stream:stock-late"] == "passed"
+    assert outcomes["client:stock-pool-reset-0"] == "wrong_reset"
+    assert outcomes["client:stock-owner"] == "inconclusive"  # no positive evidence
+    ET.SubElement(root, "testcase", name="test_current_client[stock-schedule-restart]")
+    ET.ElementTree(root).write(xml)
+    assert stock_outcomes(xml, 1)["client:stock-schedule-restart"] == "inconclusive"
+
+
+def test_pool_report_keeps_silent_safety_failures_blocking(monkeypatch, tmp_path):
+    from scripts import verify_continuity as lab
+
+    def stock(*, required):
+        assert required == lab.POOL and len(required) == 5
+        return {**dict.fromkeys(("client:" + name for name in required), "passed"), "stock-transfer": "failed"}
+
+    monkeypatch.setattr(lab, "stock", stock)
+    monkeypatch.setattr(lab, "client_version", lambda: "test")
+    monkeypatch.setattr(lab, "git", lambda *args: b"test-build")
+    folder = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["verify", "--pool-only", "--out", str(folder)])
+    assert lab.main() == 1
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["clients"]["verdict"] == "passed"
+    assert summary["checks"]["stock-transfer"] == "failed"
+
+
+def test_completed_turns_need_separate_answers_and_no_unexpected_errors():
+    from tests.integration.stock_t3 import check_conversation
+
+    runs = [dict(id=i, status="completed") for i in (1, 2)]
+    replies = [
+        dict(type="assistant_message", runId=i, text="OK", phase="final_answer", status="completed", streaming=False)
+        for i in (1, 2)
+    ]
+    assert check_conversation(runs, replies, completes=True) is None
+    for invalid in (replies[1:], replies * 2, [replies[0], dict(replies[1], text="wrong")]):
+        with pytest.raises(AssertionError, match="incorrect T3 answer"):
+            check_conversation(runs, invalid, completes=True)
+    with pytest.raises(AssertionError, match="unexpected T3 error"):
+        check_conversation(runs, [*replies, dict(type="error", runId=2)], completes=True)
+    failure = {"class": "usage_limit", "code": "usageLimitExceeded"}
+    runs[1]["status"] = "failed"
+    with pytest.raises(AssertionError, match="unexpected T3 error"):
+        check_conversation(runs, [replies[0], dict(type="error", runId=1, failure=failure)], completes=False)
 
 
 def test_stress_control_requires_the_expected_witness_and_complete_matrix():

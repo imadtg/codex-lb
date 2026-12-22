@@ -19,3 +19,5 @@ Verification exposed three production issues. Correct deadline accounting for pr
 Include bridge recovery, durable history, retry exhaustion and ownership. Use observed log shapes to challenge the model without reconstructing private content.
 
 Record bounded per-turn routing evidence and compare measured quota outcomes offline. Revisit uncovered faults on the frozen baseline.
+
+Make the packaged client's retained answers and recovery actions the primary offline verdict. Keep independent checks for faults a successful answer can conceal.

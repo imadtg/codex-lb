@@ -18,3 +18,8 @@
 - [x] 3.2 Replay evidence offline and challenge false exhaustion, incorrect deadlines and incomplete observations.
 - [x] 3.3 Review and retest the remaining 29 sampled faults, retaining unmatched checks.
 - [x] 3.4 Verify routes, isolation, redaction, spec and operator guidance.
+
+## 4. Client outcome
+- [x] 4.1 Check retained answers and turn-specific failures, deadlines and resume actions.
+- [x] 4.2 Report client outcomes first and retain independent safety gates.
+- [x] 4.3 Repeat the packaged pool experiment with negative controls and document limitations.

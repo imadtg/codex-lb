@@ -27,10 +27,11 @@ REQUIRED = {
     *transfer_paths(),
     *pool_paths(),
 }
+POOL = {"stock-transfer", *pool_paths()}
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 
 
-def stock(*, turn_reset: bool = False) -> dict[str, str]:
+def stock(*, turn_reset: bool = False, required: set[str] = REQUIRED) -> dict[str, str]:
     missing = [
         k
         for k in TOOLS
@@ -54,48 +55,66 @@ def stock(*, turn_reset: bool = False) -> dict[str, str]:
                 "--timeout=210",
                 "--tb=short",
                 "--show-capture=no",
-                "-k",
-                "stock or single or handoff or disconnect",
                 f"--junitxml={xml}",
-                CLIENT,
+                *(f"{CLIENT}::test_current_client[{case}]" for case in sorted(required)),
             ],
             cwd=ROOT,
             env=env,
         )
-        return stock_outcomes(xml, result.returncode)
+        return stock_outcomes(xml, result.returncode, required)
 
 
-def stock_outcomes(xml: Path, exit_code: int) -> dict[str, str]:
-    outcomes = dict.fromkeys(REQUIRED, "missing")
+CLIENT_ERRORS = {
+    "missing, duplicated or incorrect T3 answer": "wrong_answer",
+    "unexpected T3 turn status": "wrong_turn_status",
+    "unexpected T3 error": "unexpected_error",
+    "failed to expose the resume deadline": "missing_reset",
+    "T3 selected the wrong reset": "wrong_reset",
+    "incorrect T3 resume dispatch": "wrong_resume",
+}
+
+
+def stock_outcomes(xml: Path, exit_code: int, required: set[str] = REQUIRED) -> dict[str, str]:
+    outcomes = dict.fromkeys(sorted(required), "missing")
+    for name in sorted(required):
+        if name.startswith("stock-"):
+            outcomes["client:" + name] = "missing"
     if not xml.exists():
         return outcomes
     seen = set()
     for case in ET.parse(xml).iter("testcase"):
         name = case.attrib["name"].split("[")[-1].rstrip("]")
-        if name not in outcomes:
+        if name not in required:
             continue
-        if name in seen:
-            outcomes[name] = "inconclusive"
-            continue
+        client = "client:" + name
+        duplicate = name in seen
         seen.add(name)
-        if case.find("error") is not None or case.find("skipped") is not None:
+        if duplicate or case.find("error") is not None or case.find("skipped") is not None:
             outcomes[name] = "inconclusive"
+            if client in outcomes:
+                outcomes[client] = "inconclusive"
+                outcomes.pop("stream:" + name, None)
             continue
+        properties = {p.get("name"): p.get("value") for p in case.findall("properties/property")}
         failure = case.find("failure")
-        if failure is not None:
-            message = failure.get("message", "")
-            if "terminal stream lost the measured reset" in message:
-                outcomes[name] = "wire_reset_mismatch"
-            elif "missed HTTP commitment boundary" in message:
-                outcomes[name] = "inconclusive"
-            elif "failed to expose the resume deadline" in message:
-                outcomes[name] = "missing_reset"
-            elif "T3 failed to start" in message or "TimeoutExpired" in message:
-                outcomes[name] = "inconclusive"
-            else:
-                outcomes[name] = "failed"
+        message = failure.get("message", "") if failure is not None else ""
+        error = next((reason for text, reason in CLIENT_ERRORS.items() if text in message), None)
+        if client in outcomes:
+            # A later history, dispatch or cleanup check can fail despite a good answer.
+            passed = properties.get("client_outcome") == "passed"
+            outcomes[client] = error or ("passed" if passed else "inconclusive")
+            if "stream_reset_matches" in properties:
+                outcomes["stream:" + name] = (
+                    "passed" if properties["stream_reset_matches"] == "True" else "wire_reset_mismatch"
+                )
+        if failure is None:
+            outcomes[name] = outcomes.get(client, "passed")
+        elif "terminal stream lost the measured reset" in message:
+            outcomes[name] = "wire_reset_mismatch"
+        elif any(t in message for t in ("missed HTTP commitment boundary", "T3 failed to start", "TimeoutExpired")):
+            outcomes[name] = "inconclusive"
         else:
-            outcomes[name] = "passed"
+            outcomes[name] = error or "failed"
     if exit_code and set(outcomes.values()) == {"passed"}:
         outcomes["runner"] = "inconclusive"
     return outcomes
@@ -117,7 +136,9 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path, help="new report directory")
     parser.add_argument("--provider", type=Path, help="dated Free probe report, checked offline")
     parser.add_argument("--first", type=int, default=0)
-    parser.add_argument("--stock-only", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--stock-only", action="store_true")
+    scope.add_argument("--pool-only", action="store_true", help="two transfers and three pool reset orders")
     parser.add_argument("--turn-reset", action="store_true", help="test the optional T3 launcher in a private home")
     args = parser.parse_args()
     if args.turn_reset and not args.stock_only:
@@ -126,8 +147,25 @@ def main() -> int:
     folder.mkdir(parents=True, exist_ok=False)
     first = ["--first", str(args.first)]
     version = client_version()
-    results = {}
-    if not args.stock_only:
+    if args.turn_reset:
+        checks = stock(turn_reset=True)
+    elif args.pool_only:
+        checks = stock(required=POOL)
+    else:
+        checks = stock()
+    clients = {k.removeprefix("client:"): v for k, v in checks.items() if k.startswith("client:")}
+    verdict = "passed"
+    if not clients or any(v in ("missing", "inconclusive") for v in clients.values()):
+        verdict = "incomplete"
+    if set(clients.values()) - {"missing", "inconclusive", "passed"}:
+        verdict = "failed"
+    client_report = {"verdict": verdict, "cases": clients, "turn_reset": args.turn_reset, "pool_only": args.pool_only}
+    (folder / "clients.json").write_text(json.dumps(client_report, indent=2) + "\n")
+    print("Packaged T3 outcomes", client_report, flush=True)
+    results = {
+        ("launcher:" if args.turn_reset else "") + k: v for k, v in checks.items() if not k.startswith("client:")
+    }
+    if not (args.stock_only or args.pool_only):
         commands = {
             "selector": [
                 "audit_virtual_account",
@@ -172,11 +210,8 @@ def main() -> int:
             )
             (folder / "provider-check.txt").write_text(check.stdout + check.stderr)
             results["provider"] = "passed" if not check.returncode else "failed_or_incomplete"
-    if args.turn_reset:
-        results.update({f"launcher:{name}": outcome for name, outcome in stock(turn_reset=True).items()})
-    else:
-        results.update(stock())
     report = {
+        "clients": client_report,
         "base": git("rev-parse", "HEAD").decode().strip(),
         "codex": version,
         "first": args.first,
@@ -186,7 +221,7 @@ def main() -> int:
     }
     (folder / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
     print(results)
-    return int(set(results.values()) != {"passed"})
+    return int(verdict != "passed" or set(results.values()) != {"passed"})
 
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ uv run --frozen python -m scripts.verify_continuity --out /tmp/continuity-report
 
 Use a new output directory per run. The summary fails on missing client prerequisites, failed commands, missed coverage or outdated evidence. A shallow clone without the historical commits cannot establish the historical checks. The provider argument checks a saved record offline. The runner never contacts OpenAI for a new sample. For a new holdout, choose a different `--first` before inspecting any failures. The ordinary pytest suite runs the finite graph, property checks and six generated route samples. Only the explicit full command runs every gate.
 
+The full run starts with the packaged clients. Read `clients.json` for the T3 outcome before the remaining checks finish. Each completed turn must retain exactly one final synthetic answer on the right run. A refused turn must own the only error and expose a usable recovery deadline. For timed recovery the next run must finish with its own answer. The full `summary.json` keeps the independent provider, transport and safety results. A failed or incomplete check blocks a pass even if the answers look correct.
+
 For a single layer, run one command at a time.
 
 ```sh
@@ -22,11 +24,12 @@ uv run --frozen python -m scripts.challenge_handoffs --ref 'b30c11cae^' --output
 uv run --frozen python -m scripts.virtual_lifecycle --output /tmp/lifecycles.json
 uv run --frozen python -m scripts.virtual_routes --cover --output /tmp/routes.json
 uv run --frozen python -m scripts.virtual_routes --first 15 --count 1 --output /tmp/replay.json
+uv run --frozen python -m scripts.verify_continuity --pool-only --out /tmp/pool-report
 uv run --frozen python -m scripts.verify_continuity --stock-only --out /tmp/stock-report
 uv run --frozen python -m scripts.verify_continuity --stock-only --turn-reset --out /tmp/launcher-report
 ```
 
-The second client command runs the packaged T3 server with the [optional reset launcher](continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) on its private PATH. Its report labels the run and prefixes the checks with `launcher:`. Only the T3 cases use the adapter. The full gate always runs the stock client.
+Use `--pool-only` to repeat the two transfers and three exhaustion orders. Use `--stock-only` for the broader client suite including late refusals, disconnects, scheduled recovery and restarts. The last command runs the packaged T3 server with the [optional reset launcher](continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) on its private PATH. Its report labels the run and prefixes the checks with `launcher:`. Only the T3 cases use the adapter. The full gate always runs the stock client.
 
 ## Fast decision and stream checks
 
@@ -69,9 +72,9 @@ The lifecycle command also runs three sets of checks at finer boundaries.
 - [Provider reads](../tests/unit/test_stream_boundaries.py) inject EOF, a connection reset or task cancellation before and after each frame of a synthetic text response. The verifier checks the delivered prefix and pending tasks. A virtual clock crosses the first heartbeat and the creation and text deadlines. This layer observes the startup reader. The overlapping stream tests exercise the ASGI routes.
 - [History](../tests/unit/test_continuity_boundaries.py) compares the ordered request at each of nine successive relocations. It also challenges prefix identity, truncates exchanges, changes local tool declarations and varies search history and metadata. Transport labels select production decisions. No sockets open in this layer.
 
-The stock verifier additionally runs four account transfers through the packaged T3 server and Codex. It independently varies restarting the server between turns and closing the client connection before dispatch of the second turn. The first account refuses that turn. The second must receive the previous answer and the follow-up exactly once. T3 must persist two completed runs. All provider responses are synthetic.
+The stock verifier additionally runs four account transfers through the packaged T3 server and Codex. It independently varies restarting the server between turns and closing the client connection before dispatch of the second turn. The first account refuses that turn. The second must receive the previous answer and the follow-up exactly once. T3 must persist both completed runs and both final answers. Give each synthetic answer a distinct item ID across turns. Reusing an ID can overwrite the earlier reply while both runs still report success. All provider responses are synthetic.
 
-The three-account cases check the user-visible outcome through stock Codex and T3. When two providers refuse and the third can serve the turn, both runs must complete with no failure recorded in T3. When all three refuse, each provider takes a turn having the earliest reset. The proxy must return the earliest reset to the second. T3 can use that instant directly. When Codex reports only the hour and minute, T3 schedules the start of the following minute to avoid resuming early. The mobile card check uses that stored failure to verify the resume action and the timestamp it schedules. The separate provider checks catch duplicate attempts, omitted history and a transfer to the wrong account even if T3 reports success.
+The three-account cases check the user-visible outcome through stock Codex and T3. When two providers refuse and the third can serve the turn, both runs must complete with no failure recorded in T3. When all three refuse, each provider takes a turn having the earliest reset. The proxy must return the earliest reset to the second. T3 can use that instant directly. When Codex reports only the hour and minute, T3 schedules the start of the following minute to avoid resuming early. The mobile card check uses that stored failure to verify the resume action and the timestamp it schedules. An action can still schedule the wrong time, so compare the stored deadline against the pool independently. The separate provider checks catch duplicate attempts, omitted history and a transfer to the wrong account even if T3 reports success.
 
 The JSON report uses pytest case names and flags incomplete groups under `coverage/`. To replay one schedule, select its exact node in an isolated environment. For example, with a disposable SQLite URL exported as both `CODEX_LB_TEST_DATABASE_URL` and `CODEX_LB_DATABASE_URL`:
 
