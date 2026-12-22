@@ -38,6 +38,16 @@ def transfer_paths():
     }
 
 
+def pool_paths() -> dict[str, tuple[int, ...]]:
+    """Minutes to reset in order of first dispatch. Zero means the account can finish."""
+    return {
+        "stock-pool-transfer": (30, 20, 0),
+        **{
+            f"stock-pool-reset-{first}": tuple(10 if i == first else 20 + 5 * i for i in range(3)) for first in range(3)
+        },
+    }
+
+
 def interleave(chain: tuple[str, ...], event: str):
     """All linear extensions of one ordered chain and one independent event."""
     for i in range(len(chain) + 1):

@@ -163,6 +163,7 @@ def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
         BOUNDARIES,
         CHALLENGES,
         client_paths,
+        pool_paths,
         results,
         stream_paths,
         transfer_paths,
@@ -171,6 +172,9 @@ def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
 
     assert len(set(client_paths().values())) == 3 * 2 * 2
     assert len(set(transfer_paths().values())) == 4
+    pools = list(pool_paths().values())
+    assert len(pools) == 4 and sum(0 in row for row in pools) == 1
+    assert {row.index(min(row)) for row in pools if 0 not in row} == {0, 1, 2}
     assert len(set(stream_paths().values())) == 2 * 3 * 4
     assert len(set(write_paths().values())) == 2 * 2 * 2 * (3 + 4 + 4)
     cases = ET.Element("testsuite")
@@ -183,10 +187,14 @@ def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
         for i in range(count):
             ET.SubElement(cases, "testcase", name=f"{family}[{i}]")
     assert set(results(cases).values()) == {"passed"}
-    last = cases[-1]
-    cases.remove(last)
-    assert "inconclusive" in results(cases).values()
-    cases.append(last)
+    # Distinguish a partly exercised dimension from a completely missing one,
+    # independent of the order of families in the verifier.
+    for count, verdict in ((1, "missing"), (2, "inconclusive")):
+        family = next(name for name, size in BOUNDARIES.items() if size == count)
+        sample = next(case for case in cases if case.get("name") == f"{family}[0]")
+        cases.remove(sample)
+        assert results(cases)[f"coverage/{family}"] == verdict
+        cases.append(sample)
     ET.SubElement(cases[0], "skipped")
     ET.SubElement(cases, "testcase", name=cases[1].attrib["name"])
     ET.SubElement(cases[2], "failure", message="unsafe settlement")

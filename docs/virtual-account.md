@@ -71,6 +71,8 @@ The lifecycle command also runs three sets of checks at finer boundaries.
 
 The stock verifier additionally runs four account transfers through the packaged T3 server and Codex. It independently varies restarting the server between turns and closing the client connection before dispatch of the second turn. The first account refuses that turn. The second must receive the previous answer and the follow-up exactly once. T3 must persist two completed runs. All provider responses are synthetic.
 
+The three-account cases check the user-visible outcome through stock Codex and T3. When two providers refuse and the third can serve the turn, both runs must complete with no failure recorded in T3. When all three refuse, each provider takes a turn having the earliest reset. The proxy must return the earliest reset to the second. T3 can use that instant directly. When Codex reports only the hour and minute, T3 schedules the start of the following minute to avoid resuming early. The mobile card check uses that stored failure to verify the resume action and the timestamp it schedules. The separate provider checks catch duplicate attempts, omitted history and a transfer to the wrong account even if T3 reports success.
+
 The JSON report uses pytest case names and flags incomplete groups under `coverage/`. To replay one schedule, select its exact node in an isolated environment. For example, with a disposable SQLite URL exported as both `CODEX_LB_TEST_DATABASE_URL` and `CODEX_LB_DATABASE_URL`:
 
 ```sh

@@ -21,7 +21,7 @@ from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.usage.repository import UsageRepository
-from scripts.virtual_lifecycle import client_paths, transfer_paths
+from scripts.virtual_lifecycle import client_paths, pool_paths, transfer_paths
 from tests.integration.test_downstream_continuity import (  # noqa: F401
     NATIVE,
     _cleanup_http_bridge_sessions,
@@ -175,6 +175,7 @@ env_key="LAB_KEY"
         "single",
         *client_paths(),
         *transfer_paths(),
+        *pool_paths(),
         "stock-owner",
         "stock-silent",
         "stock-schedule",
@@ -201,6 +202,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     _install_bridge_settings(monkeypatch, enabled=True)
     path = client_paths().get(case)
     transfer = transfer_paths().get(case)
+    pool = pool_paths().get(case, ())
+    # Exercise resets at the start, middle and end of a displayed minute.
+    minute = int(time.time()) // 60 * 60
+    openings = tuple(minute + delay * 60 + seconds if delay else 0 for delay, seconds in zip(pool, (0, 17, 59)))
+    public_resets = []
+    completes = bool(transfer) or 0 in pool
     attempts = []
     deliveries = []
     turn_reset = case.startswith("stock-") and os.getenv("LAB_TURN_RESET") == "1"
@@ -224,7 +231,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
 
     accounts = []
     single = case == "single" or (case.startswith("stock-") and case != "stock-owner" and not transfer)
-    for i in range(1 if single else 2):
+    for i in range(len(pool) or (1 if single else 2)):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
     async def exhaust_pool():
@@ -289,9 +296,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 # T3 can also issue background title or summary requests.
                 last = json.loads(text)["input"][-1]
                 succeed = "Say OK again." not in json.dumps(last)
-                if transfer and not succeed:
+                if (transfer or pool) and not succeed:
                     attempts.append((self.account, json.loads(text)))
-                    succeed = len(attempts) > 1
+                    succeed = openings[len(attempts) - 1] == 0 if pool else len(attempts) > 1
                 if not succeed:
                     refusals.append(self.account)
                 if "Continue where you left off." in json.dumps(last):
@@ -363,6 +370,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 }
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
             reset = int(time.time()) + (20 if case.startswith("stock-schedule") else 3600)
+            if pool:
+                reset = openings[len(attempts) - 1]
             if case.startswith("stock-"):
                 deadlines.append(reset)
             err = openai_error(
@@ -447,6 +456,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             }
             headers["Authorization"] = "Bearer " + key["key"]
             r = asyncio.run_coroutine_threadsafe(client.post(NATIVE, content=body, headers=headers), loop).result(34)
+            if pool and b"Say OK again." in body and r.status_code == 429:
+                public_resets.append(r.json()["error"].get("resets_at"))
             if path and b"Say OK again." in body:
                 from scripts.continuity_lab import decode
 
@@ -503,6 +514,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                         case,
                         restart=transfer[1] if transfer else bool(path and path.restart),
                         turn_reset=turn_reset,
+                        completes=completes,
                     )
                 else:
                     err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
@@ -511,11 +523,15 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 th.join()
                 print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
-    if transfer:
-        assert len(deliveries) == 1 + int(transfer[0]) and deliveries[0] == deliveries[-1]
-        assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
-        assert refusals == [attempts[0][0]]
-        replacement = attempts[1][1]
+    if pool:
+        assert len(attempts) == len({account for account, _ in attempts}) == len(pool)
+        assert deadlines == [opening for opening in openings if opening]
+    if completes:
+        if transfer:
+            assert len(deliveries) == 1 + int(transfer[0]) and deliveries[0] == deliveries[-1]
+            assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
+        assert refusals == [account for account, _ in attempts[:-1]]
+        replacement = attempts[-1][1]
         assert not replacement.get("previous_response_id")
         messages = [m for m in replacement["input"] if m.get("role") in ("user", "assistant")]
         assert [m["role"] for m in messages[-3:]] == ["user", "assistant", "user"]
@@ -529,8 +545,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         if case == "stock-owner":
             assert not refusals and posts.count(429) == 1 and 502 not in posts
         else:
-            assert len(refusals) == 1
-        assert len(deadlines) == 1
+            assert len(refusals) == (len(pool) or 1)
+        assert len(deadlines) == (len(pool) or 1)
+        expected = min(openings) if pool else deadlines[0]
         assert reads == ([200] if turn_reset and terminal_resets else [])
         assert failure["class"] == "usage_limit" and failure["code"] == "usageLimitExceeded"
         if case == "stock-silent":
@@ -559,10 +576,16 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 timeout=15,
             )
         if terminal_resets:
-            assert terminal_resets[0][2] == deadlines[0], "terminal stream lost the measured reset"
+            assert terminal_resets[0][2] == expected, "terminal stream lost the measured reset"
         assert reset_at, "stock T3 failed to expose the resume deadline"
         actual = datetime.fromisoformat(reset_at).timestamp()
-        assert 0 <= actual - deadlines[0] <= 60
+        if pool:
+            assert public_resets == [expected], "proxy selected the wrong pool reset"
+            # A structured reset can carry seconds. The stock text fallback
+            # loses them and schedules the first minute past the printed one.
+            assert actual in (expected, (expected // 60 + 1) * 60), "T3 selected the wrong pool reset"
+        else:
+            assert 0 <= actual - expected <= 60
         if case.startswith("stock-schedule"):
             assert len(due) == 1 and due[0] >= actual
         return

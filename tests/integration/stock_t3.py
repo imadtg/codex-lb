@@ -11,7 +11,7 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 
-def stock_t3(relay, tmp, case, *, restart=False, turn_reset=False):
+def stock_t3(relay, tmp, case, *, completes, restart=False, turn_reset=False):
     exe = os.environ["LAB_SERVER"]
     project = tmp / "project"
     project.mkdir()
@@ -118,8 +118,7 @@ args=["fake"]
         if restart:
             running.close()
             running.enter_context(server())
-        transfer = case.startswith("stock-transfer")
-        cli("thread", "send", tid, "Say OK again.", "--wait", "--json", expected=0 if transfer else 1)
+        cli("thread", "send", tid, "Say OK again.", "--wait", "--json", expected=0 if completes else 1)
         if case == "stock-schedule-restart":
             running.close()
             running.enter_context(server())
@@ -128,7 +127,7 @@ args=["fake"]
                 "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=?", (tid,)
             )
             failures = [item["failure"] for (text,) in rows if "failure" in (item := json.loads(text))]
-            if transfer:
+            if completes:
                 runs = db.execute(
                     "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal",
                     (tid,),
