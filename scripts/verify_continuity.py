@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from scripts.compare_downstream import ROOT, git, isolated_env
-from scripts.virtual_lifecycle import client_paths
+from scripts.virtual_lifecycle import client_paths, transfer_paths
 
 CLIENT = "tests/integration/test_continuity_client.py"
 REQUIRED = {
@@ -24,6 +24,7 @@ REQUIRED = {
     "stock-schedule",
     "stock-schedule-restart",
     *client_paths(),
+    *transfer_paths(),
 }
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 

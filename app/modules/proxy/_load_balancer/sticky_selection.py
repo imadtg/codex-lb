@@ -33,6 +33,7 @@ from app.core.utils.time import utcnow
 from app.db.models import Account, AccountStatus, AdditionalUsageHistory, StickySessionKind, UsageHistory
 from app.db.snapshot import clone_row
 from app.modules.accounts.repository import AccountsRepository
+from app.modules.proxy import quota_trace
 from app.modules.proxy._load_balancer.overload_backoff import (
     filter_overload_backoff_candidates,
     isolation_substitute_seed,
@@ -925,6 +926,17 @@ async def run_sticky_selection_path(
                     stream_reserve_slots=0,
                 )
                 selection_states = response_create_states or selection_states
+            quota_trace.capture_pool(
+                selection_states,
+                restricted=bool(
+                    request.owner_restricted_selection
+                    or hard_sticky
+                    or required_account_id
+                    or fair_share_denial
+                    or routing_strategy == "single_account"
+                ),
+                now=owner._clock.time(),
+            )
             # Cap spillover is request-local: the mapping is preserved so the
             # session returns to its owner once the cap clears. Overload
             # isolation is request-local for the same reason (see

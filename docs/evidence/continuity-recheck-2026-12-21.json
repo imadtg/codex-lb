@@ -1,0 +1,206 @@
+{
+  "base": "9731f9b8c3bde7d02c11e7f4a03f0d99e824b8b9",
+  "source": "continuity-overlap-2026-12-21.json",
+  "scope": "Only the 29 previous misses were reinjected. Matched cases were selected after inspecting the misses. This measures targeted detection on the frozen pre-fix build, not random discovery, behavioral equivalence, or a live success probability.",
+  "method": "Require a passing control reaching that guard or named challenge, then a fired injection and a test assertion. No exceptions, skips or timeouts count. Small pool walks used the same route assertions without the new diagnostic checks, which the frozen build lacks. Names refer to current tests.",
+  "controls": {
+    "handwritten": 26,
+    "expanded": 24
+  },
+  "retested": 29,
+  "caught": 29,
+  "combined_detections": 192,
+  "families": 98,
+  "singleton_families": 41,
+  "groups": {
+    "Quota selection, retry and reset": [
+      2341,
+      2586,
+      2755,
+      3351,
+      3421,
+      3705,
+      3993,
+      5602
+    ],
+    "Transcript, identity and handoff": [
+      1092,
+      1321,
+      1473,
+      1586,
+      3101,
+      4826,
+      5029,
+      5062,
+      6204
+    ],
+    "Reset access and notification": [
+      3528,
+      3529,
+      5628,
+      6216
+    ],
+    "Stream timing, cleanup and persistence": [
+      1023,
+      3650,
+      3674,
+      3701,
+      3966,
+      5604,
+      5606,
+      5610
+    ]
+  },
+  "witnesses": {
+    "1023": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_http_bridge_invalid_encrypted_content.py::test_failed_reconnect_during_retry_preserves_original_rejection",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_reconnect_teardown[/v1/responses-True]"
+    },
+    "1092": {
+      "previous": "survived",
+      "handwritten": "tests/unit/test_http_bridge_replay_rejection.py::test_portable_operation_scopes_only_explicit_cache_keys",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_identity_partition[True-prompt_cache_key]"
+    },
+    "1321": {
+      "previous": "survived",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_internal_branch_after_owner_loss[portable]",
+      "expanded": "tests/integration/test_recovery_routes.py::test_branch_recovery[1-unique]"
+    },
+    "1473": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_http_responses_bridge.py::test_local_compaction_after_bridge_bypass[continuity_owner_conflict]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_transition_origin[local-1]"
+    },
+    "1586": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_dead_anchor[injected]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_rejected_prefix[3-function]"
+    },
+    "2341": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_http_responses_bridge.py::test_http_bridge_usage_limit_preserves_reset_and_retires_unavailable_owner[proxy-injected-resets_at-/v1/responses]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_fresh_refusal[/v1/responses-False]"
+    },
+    "2586": {
+      "previous": "survived",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_oversized_history_on_quota[summary-native]",
+      "expanded": "tests/integration/test_recovery_routes.py::test_http_capacity[/backend-api/codex/responses-trace1]"
+    },
+    "2755": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_quota_walk_respects_key_scope_and_settles_once[exhausted-status]",
+      "expanded": "tests/integration/test_recovery_routes.py::test_http_capacity[/backend-api/codex/responses-trace2]"
+    },
+    "3101": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_native_image_then_bridged_tool_result[same]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_transition_origin[image-1]"
+    },
+    "3351": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_direct_socket_quota[single-/backend-api/codex/responses]",
+      "expanded": "tests/integration/test_recovery_routes.py::test_socket_capacity[/backend-api/codex/responses-trace0]"
+    },
+    "3421": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_downstream_continuity.py::test_direct_socket_quota[earlier_owner-/backend-api/codex/responses]",
+      "expanded": "tests/integration/test_recovery_routes.py::test_socket_capacity[/backend-api/codex/responses-trace1]"
+    },
+    "3528": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_daybreak_capability_routes.py::test_daybreak_capability_allows_authenticated_local_routes_without_account_routing[turn-reset]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_receipt_access[-False]"
+    },
+    "3529": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_turn_reset.py::test_read_requires_authorized_matching_scope_and_current_visibility",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_receipt_access[-False]"
+    },
+    "3650": {
+      "previous": "survived",
+      "handwritten": "tests/unit/test_codex_quota_prefix.py::test_silent_probe_uses_one_read_until_budget_or_heartbeat[False-10-10-expected3]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_idle_window[False-4-3]"
+    },
+    "3674": {
+      "previous": "survived",
+      "handwritten": "tests/unit/test_codex_quota_prefix.py::test_silent_probe_uses_one_read_until_budget_or_heartbeat[True-0-10-expected2]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_idle_window[True-0-1]"
+    },
+    "3701": {
+      "previous": "survived",
+      "handwritten": "tests/integration/test_turn_reset.py::test_late_raised_reset_identity[None]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_stream_identity[created-missing]"
+    },
+    "3705": {
+      "previous": "survived",
+      "handwritten": "tests/integration/test_proxy_transient_retry.py::test_native_codex_stream_unbound_single_account_message_only_usage_limit_429_carries_retry_after",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_status_evidence[/backend-api/codex/responses-message]"
+    },
+    "3966": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_http_bridge_event_batcher.py::test_late_background_failure_after_terminal_timeout_does_not_leak_drop_state",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_superseded_write[False-True]"
+    },
+    "3993": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_proxy_load_balancer_refresh.py::test_select_account_handles_mapped_quota_when_account_catalog_omits_model[False-missing]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_admission_precedence[False-additional_quota_exhausted]"
+    },
+    "4826": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_codex_replay_context.py::test_native_context_recovery_retains_all_parts_in_order[delivery1]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_agent_receipt[1-True]"
+    },
+    "5029": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_continuity_diagnostics.py::test_payload_boundaries[extra1-False]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_anchor_control[previous_response_id]"
+    },
+    "5062": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_continuity_diagnostics.py::test_payload_boundaries[extra1-False]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_anchor_control[previous_response_id]"
+    },
+    "5602": {
+      "previous": "error",
+      "handwritten": "tests/unit/test_usage_refusal.py::test_non_subscription_error_takes_precedence_over_prior_refusal[invalid_request_error]",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_refusal_precedence[429-rate_limit_exceeded]"
+    },
+    "5604": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_read_snapshots.py::test_snapshot_generation_waits_for_sqlite_writer_and_releases_during_collection",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_refresh_publication[0]"
+    },
+    "5606": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_read_snapshots.py::test_snapshot_generation_waits_for_sqlite_writer_and_releases_during_collection",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_refresh_publication[0]"
+    },
+    "5610": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_read_snapshots.py::test_snapshot_generation_waits_for_sqlite_writer_and_releases_during_collection",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_refresh_publication[0]"
+    },
+    "5628": {
+      "previous": "not observed",
+      "handwritten": "tests/unit/test_turn_reset.py::test_launcher_passthrough_and_read_failure",
+      "expanded": "tests/unit/test_continuity_dimensions.py::test_receipt_delivery[error-True]"
+    },
+    "6204": {
+      "previous": "survived",
+      "handwritten": "tests/unit/test_proxy_http_bridge.py::test_stream_via_http_bridge_trim_snapshot_bound_to_injected_anchor_across_concurrent_completion",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_transition_origin[bridge-1]"
+    },
+    "6216": {
+      "previous": "not observed",
+      "handwritten": "tests/integration/test_daybreak_capability_routes.py::test_daybreak_local_routes_authenticate_capability_carrier[missing-turn-reset]",
+      "expanded": "tests/integration/test_continuity_dimensions_public.py::test_receipt_access[-False]"
+    }
+  },
+  "checksums": {
+    "tests/integration/test_continuity_dimensions_public.py": "413efa87fad04442df3e60764ff53b71505567afa2a31a7fe1397f2b1ee474d6",
+    "tests/integration/test_recovery_routes.py": "66b6ca7b8bc0e4e3857102c38cf38216c3c5a8cbb29da305275b5b8e95f5cab2",
+    "tests/unit/test_continuity_dimensions.py": "796756312407679e2d56096b140faa3ab36c140e9200aa3759b0dd0505c9a9ba"
+  }
+}

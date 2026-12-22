@@ -18,6 +18,8 @@ from app.modules.proxy.helpers import (
 )
 from app.modules.proxy.selection_errors import USAGE_LIMIT_REACHED
 
+QUOTA_ATTEMPT_CEILING = 64
+
 if TYPE_CHECKING:
     from app.core.openai.models import OpenAIError
     from app.modules.proxy.load_balancer import AccountSelection

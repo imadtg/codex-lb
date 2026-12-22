@@ -289,8 +289,8 @@ from app.modules.model_sources.selection import (
 )
 from app.modules.proxy import affinity as proxy_affinity_module
 from app.modules.proxy import images_service as images_service_module
+from app.modules.proxy import quota_trace, turn_reset
 from app.modules.proxy import service as proxy_service_module
-from app.modules.proxy import turn_reset
 from app.modules.proxy._load_balancer.image_host import has_selectable_account_for_image_host
 from app.modules.proxy._service.observability import record_http_bridge_routing
 from app.modules.proxy._service.support import (
@@ -10067,6 +10067,14 @@ async def _normalize_public_responses_stream(
                     normalized_payload = {**normalized_payload, "sequence_number": sequence}
             if sequence is not None:
                 next_sequence_number = max(next_sequence_number, sequence + 1)
+            if subscription_stream and event_type in (
+                "response.failed",
+                "response.completed",
+                "response.incomplete",
+                "error",
+            ):
+                if (trace := quota_trace.current()) is not None:
+                    trace.terminal(normalized_payload)
             if not enforce_openai_sdk_contract and event_type in {"error", "response.failed"}:
                 terminal_seen = True
                 if normalized_payload is parsed_payload:

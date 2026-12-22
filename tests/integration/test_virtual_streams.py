@@ -29,7 +29,7 @@ pytestmark = pytest.mark.integration
 class Client(_AsgiStream):
     def __init__(self, app, path, key, label, progress):
         self.label = label
-        self.marker = "response.created" if progress == "created" else "response.output_text.delta"
+        self.marker = "response.output_text.delta" if progress == "visible" else "response.created"
         self.disconnected = False
         thread = "peer" if label == "peer" else "main"
         payload = json.dumps(
@@ -47,7 +47,7 @@ class Client(_AsgiStream):
             "authorization": "Bearer " + key,
             "user-agent": "codex_exec/0.179.0",
         }
-        super().__init__(app, path, headers, payload)
+        super().__init__(app, path, headers, payload, stall_response_start=progress == "headers" and label == "old")
 
     async def _receive(self):
         message = await super()._receive()
@@ -57,6 +57,9 @@ class Client(_AsgiStream):
 
     def check(self, completed):
         assert self.status == 200
+        if self.stall_response_start:
+            assert not completed and not self.received()
+            return
         _, frames = decode(self.status, self.received().decode())
         events = [event for event in frames if event["type"] != "codex.keepalive"]
         expected = ["response.created"]
@@ -130,7 +133,10 @@ async def exercise(app_instance, async_client, monkeypatch, name):
     async def start(label):
         client = clients[label]
         task = tasks[label] = asyncio.create_task(client.run())
-        await client.wait_for_text(client.marker)
+        if client.stall_response_start:
+            await client.wait_for_response_start()
+        else:
+            await client.wait_for_text(client.marker)
         if task.done():
             await task
             pytest.fail(f"{label} ended before overlap, status {client.status}, dispatches {sent}")

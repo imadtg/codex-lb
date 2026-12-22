@@ -122,6 +122,7 @@ from app.modules.proxy.durable_bridge_repository import (
     missing_durable_bridge_tables,
 )
 from app.modules.proxy.durable_bridge_runtime import http_bridge_owner_process_epoch
+from app.modules.proxy.quota_trace import QuotaTraceMiddleware
 from app.modules.proxy.rate_limit_cache import get_rate_limit_headers_cache
 from app.modules.proxy.ring_lifecycle import BridgeRingPeriodicLifecycle, stop_bridge_periodic_work
 from app.modules.proxy.ring_membership import (
@@ -1212,6 +1213,7 @@ def create_app() -> FastAPI:
     # settings overrides (C2-1 timeouts) for the request/socket once the
     # admission middlewares below have let it through.
     app.add_middleware(cast(Any, DashboardOverridesMiddleware))
+    app.add_middleware(cast(Any, QuotaTraceMiddleware))
     app.add_middleware(cast(Any, InFlightMiddleware))
     add_dashboard_gzip_middleware(app)
     add_dashboard_auth_proxy_middleware(app)

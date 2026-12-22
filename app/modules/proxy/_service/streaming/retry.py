@@ -69,6 +69,7 @@ from app.core.utils.shared_future import _await_task_deferring_cancellation
 from app.core.utils.sse import ParsedSseBlock, format_sse_event, parse_sse_data_json
 from app.db.models import Account
 from app.modules.api_keys.service import ApiKeyData, ApiKeyUsageReservationData
+from app.modules.proxy import quota_trace
 from app.modules.proxy._load_balancer.overload_backoff import (
     UPSTREAM_OVERLOAD_CODES,
     record_upstream_burst_rejection,
@@ -150,9 +151,8 @@ from app.modules.proxy.selection_errors import (
     UnattemptedSelectorEvent,
     selection_failure_response,
 )
-from app.modules.proxy.usage_refusal import UsageRefusal
+from app.modules.proxy.usage_refusal import QUOTA_ATTEMPT_CEILING, UsageRefusal
 
-_QUOTA_ATTEMPT_CEILING = 64
 _REQUEST_TRANSPORT_HTTP = "http"
 _REQUEST_TRANSPORT_WEBSOCKET = "websocket"
 _HTTP_DOWNSTREAM_TRANSPORT_POLICY_DEFAULT = "smart"
@@ -1387,13 +1387,21 @@ class _StreamingRetryMixin:
                 or bridge_required_account_id is not None
                 or payload_replay_required_account_id not in (None, account.id)
                 or account.id in quota_exclusions
-                or attempt + 1 >= _QUOTA_ATTEMPT_CEILING
+                or attempt + 1 >= QUOTA_ATTEMPT_CEILING
             ):
                 return
             history = project_http_quota_history(payload.to_replay_safety_payload())
+            if history is None and payload_replay_required_account_id == account.id:
+                # The ordinary soft-owner retry can project provider bookkeeping
+                # away. Count that first refusal only if the result is complete.
+                projected = _project_unanchored_account_neutral_replay(payload)
+                if projected is not None:
+                    history = project_http_quota_history(projected.to_replay_safety_payload())
             if history is None:
                 return
             refusal = UsageRefusal.from_upstream(code, error, now=clock.time())
+            if refusal is not None and (trace := quota_trace.current()) is not None:
+                trace.refused(account.id, refusal.resets_at)
             usage_refusal = refusal.earliest(usage_refusal) if refusal is not None else None
             quota_exclusions.add(account.id)
             excluded_account_ids.add(account.id)
@@ -2909,7 +2917,7 @@ class _StreamingRetryMixin:
                         try:
                             register_payload_owner = _authorize_payload_dispatch(account)
                             settlement = _StreamSettlement(
-                                allow_quota_retry=bool(quota_exclusions) and attempt + 1 < _QUOTA_ATTEMPT_CEILING,
+                                allow_quota_retry=bool(quota_exclusions) and attempt + 1 < QUOTA_ATTEMPT_CEILING,
                                 model_rejection_retry_allowed=(
                                     resilience.deterministic_failover_enabled
                                     and allow_retry_flag

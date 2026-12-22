@@ -159,17 +159,34 @@ def test_route_gate_requires_one_success_per_witness():
 def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
     import xml.etree.ElementTree as ET
 
-    from scripts.virtual_lifecycle import CHALLENGES, client_paths, results, stream_paths, write_paths
+    from scripts.virtual_lifecycle import (
+        BOUNDARIES,
+        CHALLENGES,
+        client_paths,
+        results,
+        stream_paths,
+        transfer_paths,
+        write_paths,
+    )
 
     assert len(set(client_paths().values())) == 3 * 2 * 2
-    assert len(set(stream_paths().values())) == 2 * 2 * 4
+    assert len(set(transfer_paths().values())) == 4
+    assert len(set(stream_paths().values())) == 2 * 3 * 4
     assert len(set(write_paths().values())) == 2 * 2 * 2 * (3 + 4 + 4)
     cases = ET.Element("testsuite")
     expected = results(cases)
-    assert len(expected) == 88 + 16 + 48 + 12 + 3 and set(expected.values()) == {"missing"}
+    assert len(expected) == 88 + 24 + 48 + 12 + 3 + len(BOUNDARIES) and set(expected.values()) == {"missing"}
     for name in expected:
-        ET.SubElement(cases, "testcase", name=name)
+        if not name.startswith("coverage/"):
+            ET.SubElement(cases, "testcase", name=name)
+    for family, count in BOUNDARIES.items():
+        for i in range(count):
+            ET.SubElement(cases, "testcase", name=f"{family}[{i}]")
     assert set(results(cases).values()) == {"passed"}
+    last = cases[-1]
+    cases.remove(last)
+    assert "inconclusive" in results(cases).values()
+    cases.append(last)
     ET.SubElement(cases[0], "skipped")
     ET.SubElement(cases, "testcase", name=cases[1].attrib["name"])
     ET.SubElement(cases[2], "failure", message="unsafe settlement")

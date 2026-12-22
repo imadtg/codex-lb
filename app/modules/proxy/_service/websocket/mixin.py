@@ -120,6 +120,7 @@ from app.modules.model_sources.selection import (
     effective_model_for_api_key,
     resolve_responses_model_source_ownership,
 )
+from app.modules.proxy import quota_trace
 from app.modules.proxy._service.api_key_usage import (
     _API_KEY_RESERVATION_HEARTBEAT_SECONDS as _API_KEY_RESERVATION_HEARTBEAT_SECONDS,
 )
@@ -4381,31 +4382,34 @@ class _WebSocketMixin:
         effective_affinity_policy = replace(request_state.affinity_policy, **affinity_overrides)
         while True:
             try:
-                selection = await proxy._select_account_with_budget_compatible(
-                    deadline,
-                    request_id=request_state.request_log_id or request_state.request_id,
-                    kind="websocket",
-                    api_key=api_key,
-                    affinity_policy=effective_affinity_policy,
-                    prefer_earlier_reset_accounts=prefer_earlier_reset,
-                    prefer_earlier_reset_window=prefer_earlier_reset_window,
-                    routing_strategy=routing_strategy,
-                    model=model,
-                    service_tier=request_state.requested_service_tier,
-                    exclude_account_ids=exclude_account_ids,
-                    preferred_account_id=preferred_account_id,
-                    preferred_account_is_continuity_owner=(
-                        request_state.previous_response_owner_account_id is not None
-                        and preferred_account_id == request_state.previous_response_owner_account_id
-                    ),
-                    require_security_work_authorized=require_security_work_authorized,
-                    lease_kind="stream",
-                    request_stage=request_state.request_stage,
-                    estimated_lease_tokens=_facade()._estimated_lease_tokens_from_request_usage_budget(
-                        request_state.request_usage_budget
-                    ),
-                    fallback_on_preferred_account_unavailable=not require_preferred_account,
-                )
+                if request_state.quota_observation is None and quota_trace.logger.isEnabledFor(logging.INFO):
+                    request_state.quota_observation = quota_trace.QuotaTrace("websocket")
+                with quota_trace.bind(request_state.quota_observation):
+                    selection = await proxy._select_account_with_budget_compatible(
+                        deadline,
+                        request_id=request_state.request_log_id or request_state.request_id,
+                        kind="websocket",
+                        api_key=api_key,
+                        affinity_policy=effective_affinity_policy,
+                        prefer_earlier_reset_accounts=prefer_earlier_reset,
+                        prefer_earlier_reset_window=prefer_earlier_reset_window,
+                        routing_strategy=routing_strategy,
+                        model=model,
+                        service_tier=request_state.requested_service_tier,
+                        exclude_account_ids=exclude_account_ids,
+                        preferred_account_id=preferred_account_id,
+                        preferred_account_is_continuity_owner=(
+                            request_state.previous_response_owner_account_id is not None
+                            and preferred_account_id == request_state.previous_response_owner_account_id
+                        ),
+                        require_security_work_authorized=require_security_work_authorized,
+                        lease_kind="stream",
+                        request_stage=request_state.request_stage,
+                        estimated_lease_tokens=_facade()._estimated_lease_tokens_from_request_usage_budget(
+                            request_state.request_usage_budget
+                        ),
+                        fallback_on_preferred_account_unavailable=not require_preferred_account,
+                    )
             except ProxyResponseError as exc:
                 if _facade()._is_proxy_budget_exhausted_error(exc):
                     await proxy._emit_websocket_connect_timeout(
@@ -6385,6 +6389,7 @@ class _WebSocketMixin:
                 upstream_control=upstream_control,
                 original_text=text,
             )
+        public_payload = payload
         if event_type in {"response.failed", "response.incomplete", "error"} and isinstance(payload, dict):
             public_payload = _sanitize_public_websocket_event_payload(payload, event_type=event_type)
             if request_state.usage_refusal is not None and request_state.before_acceptance(
@@ -6590,8 +6595,19 @@ class _WebSocketMixin:
                     # pinned to its owner, or whose Codex session may resolve to
                     # a hard sticky owner, reconnects there instead.
                     if not accepted_lifecycle_replay:
-                        request_state.usage_refusal = _websocket_usage_refusal(
-                            event_type, payload, now=clock_for(proxy).time()
+                        refusal = _websocket_usage_refusal(event_type, payload, now=clock_for(proxy).time())
+                        if refusal is not None:
+                            # A reused socket may refuse before this turn has selected an account.
+                            if (
+                                request_state.quota_observation is None
+                                and not request_state.require_security_work_authorized
+                                and quota_trace.logger.isEnabledFor(logging.INFO)
+                            ):
+                                request_state.quota_observation = quota_trace.QuotaTrace("websocket")
+                            if request_state.quota_observation is not None:
+                                request_state.quota_observation.refused(account.id, refusal.resets_at)
+                        request_state.usage_refusal = (
+                            refusal.earliest(request_state.usage_refusal) if refusal is not None else None
                         )
                     request_state.excluded_account_ids.add(account.id)
                     request_state.affinity_policy = replace(request_state.affinity_policy, reallocate_sticky=True)
@@ -6711,6 +6727,9 @@ class _WebSocketMixin:
             response_create_gate=response_create_gate,
             isolate_account_health_failure=True,
         )
+        if (trace := request_state.quota_observation) is not None:
+            trace.terminal(public_payload)
+            trace.finish()
         return downstream_text
 
     async def _handle_precreated_websocket_auth_failure(
@@ -7394,6 +7413,9 @@ class _WebSocketMixin:
                         )
                     )
                 )
+                if (trace := request_state.quota_observation) is not None:
+                    trace.terminal(payload)
+                    trace.finish()
             except (RuntimeError, WebSocketDisconnect):
                 # The client hung up while the upstream connect was failing; the
                 # failure is already recorded above, so there is no one left to tell.

@@ -16,6 +16,7 @@ from app.core.balancer import (
     TrafficClass,
 )
 from app.db.models import Account, AccountStatus
+from app.modules.proxy import quota_trace
 from app.modules.proxy._load_balancer.overload_backoff import filter_overload_backoff_candidates
 from app.modules.proxy._load_balancer.sticky_selection import (
     SelectionInputsProtocol,
@@ -196,6 +197,16 @@ async def run_unbound_selection_path(
                     traffic_class=traffic_class,
                     now=selection_now,
                 )
+            quota_trace.capture_pool(
+                selection_states,
+                restricted=bool(
+                    request.owner_restricted_selection
+                    or required_account_id
+                    or fair_share_denial
+                    or routing_strategy == "single_account"
+                ),
+                now=selection_now,
+            )
             if fair_share_denial is not None:
                 # Gate and acquire share this lock section, so the denial is
                 # atomic — no commit-phase re-check is needed on this path.

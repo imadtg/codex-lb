@@ -21,7 +21,7 @@ from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.usage.repository import UsageRepository
-from scripts.virtual_lifecycle import client_paths
+from scripts.virtual_lifecycle import client_paths, transfer_paths
 from tests.integration.test_downstream_continuity import (  # noqa: F401
     NATIVE,
     _cleanup_http_bridge_sessions,
@@ -174,6 +174,7 @@ env_key="LAB_KEY"
     [
         "single",
         *client_paths(),
+        *transfer_paths(),
         "stock-owner",
         "stock-silent",
         "stock-schedule",
@@ -199,6 +200,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
     path = client_paths().get(case)
+    transfer = transfer_paths().get(case)
+    attempts = []
+    deliveries = []
     turn_reset = case.startswith("stock-") and os.getenv("LAB_TURN_RESET") == "1"
     delivered = asyncio.Event()
     committed = asyncio.Event()
@@ -219,7 +223,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         _install_proxy_settings(monkeypatch, app_settings=settings, dashboard_settings=dashboard)
 
     accounts = []
-    single = case == "single" or (case.startswith("stock-") and case != "stock-owner")
+    single = case == "single" or (case.startswith("stock-") and case != "stock-owner" and not transfer)
     for i in range(1 if single else 2):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
@@ -285,6 +289,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 # T3 can also issue background title or summary requests.
                 last = json.loads(text)["input"][-1]
                 succeed = "Say OK again." not in json.dumps(last)
+                if transfer and not succeed:
+                    attempts.append((self.account, json.loads(text)))
+                    succeed = len(attempts) > 1
                 if not succeed:
                     refusals.append(self.account)
                 if "Continue where you left off." in json.dumps(last):
@@ -414,6 +421,11 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
             if not self.path.split("?")[0].endswith("/responses"):
                 return self.send_error(404)
+            if transfer and b"Say OK again." in body:
+                deliveries.append(json.loads(body)["input"][-1])
+                if transfer[0] and len(deliveries) == 1:
+                    self.close_connection = True
+                    return
             if case == "disconnect" and posts == [200]:
                 # Close before submitting the turn. The client owns the retry.
                 posts.append(None)
@@ -485,7 +497,12 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     from tests.integration.stock_t3 import stock_t3
 
                     failure, observed_ms = await asyncio.to_thread(
-                        stock_t3, srv, tmp_path, case, restart=bool(path and path.restart), turn_reset=turn_reset
+                        stock_t3,
+                        srv,
+                        tmp_path,
+                        case,
+                        restart=transfer[1] if transfer else bool(path and path.restart),
+                        turn_reset=turn_reset,
                     )
                 else:
                     err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
@@ -494,6 +511,18 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 th.join()
                 print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
+    if transfer:
+        assert len(deliveries) == 1 + int(transfer[0]) and deliveries[0] == deliveries[-1]
+        assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
+        assert refusals == [attempts[0][0]]
+        replacement = attempts[1][1]
+        assert not replacement.get("previous_response_id")
+        messages = [m for m in replacement["input"] if m.get("role") in ("user", "assistant")]
+        assert [m["role"] for m in messages[-3:]] == ["user", "assistant", "user"]
+        assert [part["text"] for part in messages[-2]["content"]] == ["OK"]
+        assert "Say OK." in json.dumps(messages[-3]) and "Say OK again." in json.dumps(messages[-1])
+        assert not reads and not failure
+        return
     if case.startswith("stock-"):
         from datetime import datetime
 

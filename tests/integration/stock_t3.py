@@ -118,7 +118,8 @@ args=["fake"]
         if restart:
             running.close()
             running.enter_context(server())
-        cli("thread", "send", tid, "Say OK again.", "--wait", "--json", expected=1)
+        transfer = case.startswith("stock-transfer")
+        cli("thread", "send", tid, "Say OK again.", "--wait", "--json", expected=0 if transfer else 1)
         if case == "stock-schedule-restart":
             running.close()
             running.enter_context(server())
@@ -127,6 +128,14 @@ args=["fake"]
                 "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=?", (tid,)
             )
             failures = [item["failure"] for (text,) in rows if "failure" in (item := json.loads(text))]
+            if transfer:
+                runs = db.execute(
+                    "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal",
+                    (tid,),
+                )
+                assert [json.loads(r[0])["status"] for r in runs] == ["completed", "completed"]
+                assert not failures
+                return None, int(time.time() * 1000)
             (failure,) = failures
             observed_ms = int(time.time() * 1000)
             if scheduled:

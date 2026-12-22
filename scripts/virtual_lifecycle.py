@@ -30,6 +30,14 @@ def client_paths() -> dict[str, ClientPath]:
     return paths
 
 
+def transfer_paths():
+    """Lose the first TCP connection before dispatch, with an uninterrupted control."""
+    return {
+        "stock-transfer" + ("-drop" if drop else "") + ("-restart" if restart else ""): (drop, restart)
+        for drop, restart in product((False, True), repeat=2)
+    }
+
+
 def interleave(chain: tuple[str, ...], event: str):
     """All linear extensions of one ordered chain and one independent event."""
     for i in range(len(chain) + 1):
@@ -75,7 +83,7 @@ def stream_paths() -> dict[str, StreamPath]:
     """The peer may finish at any point while a disconnected client comes back."""
     paths = {}
     for route, progress, steps in product(
-        ("native", "v1"), ("created", "visible"), interleave(("disconnect", "return", "complete"), "peer")
+        ("native", "v1"), ("headers", "created", "visible"), interleave(("disconnect", "return", "complete"), "peer")
     ):
         paths["-".join((route, progress, *steps))] = StreamPath(route, progress, steps)
     return paths
@@ -101,6 +109,64 @@ def refusal_paths():
     }
 
 
+# Require each independent dimension even when a file is excluded from collection.
+BOUNDARIES = {
+    "test_successive_transfers": 12,
+    "test_history_envelope": 3 * 51,
+    "test_instruction_transition": 2 * 2,
+    "test_exchange_boundaries": 1,
+    "test_provider_cuts": 3,
+    "test_refusal_position": 7 * 2 * 2 * 2,
+    "test_delayed_refusal": 3 * 4,
+    "test_commit_boundary": 2 * 3 * 2,
+    "test_release_boundary": 2**3,
+    "test_cold_proof": 3 * 6,
+    "test_anchor_lifetime": 4 * 2,
+    "test_queue_progress": 2**3,
+    "test_bridge_stop": 2 * 3,
+    "test_bridge_capacity": 2 * (1 + 3 + 5 + 7),
+    "test_http_capacity": 2 * (1 + 3 + 5 + 7),
+    "test_socket_capacity": 2 * (1 + 3 + 5 + 7),
+    "test_committed_exhaustion": 2 * 2,
+    "test_branch_recovery": 2 * 4,
+    "test_first_available": 3 + 17,
+    "test_refusal_chain": 6 * 3,
+    "test_provider_terminal": 3 * 3,
+    "test_socket_retry_guard": 11,
+    "test_reset_scope": 7,
+    "test_operation_scope": 2,
+    "test_local_restart": 6,
+    "test_rejected_context": 4,
+    "test_tool_ownership": 2 * 5,
+    "test_profile_redaction": 1,
+    "test_profile_sizes": 5,
+    "test_owner_admission": 2 * 2,
+    "test_switch_evidence": 3,
+    "test_identity_partition": 2 * 3,
+    "test_anchor_control": 3,
+    "test_agent_receipt": 3 * 2,
+    "test_refusal_precedence": 3 * 3,
+    "test_receipt_delivery": 2 * 2,
+    "test_stream_identity": 2 * 3,
+    "test_idle_window": 2 * 3 * 2,
+    "test_superseded_write": 2 * 2,
+    "test_admission_precedence": 2 * 3,
+    "test_receipt_access": 2 * 2,
+    "test_status_evidence": 2 * 3,
+    "test_refresh_publication": 4,
+    "test_rejected_prefix": 2 * 2,
+    "test_reconnect_teardown": 2 * 2,
+    "test_fresh_refusal": 2 * 2,
+    "test_transition_origin": 3 * 2,
+    "test_replay_opening": 2 * 2 * 4,
+    "test_replay_uncertainty": 12,
+    "test_trace_limits": 5,
+    "test_trace_isolation": 1,
+    "test_untrusted_log": 1,
+    "test_running_replay": 1,
+}
+
+
 CHALLENGES = {
     "test_cancel_challenge": ("test_write_schedule", "chunks_v2-2-claim-cancel"),
     "test_replay_challenge": ("test_write_schedule", "rows_v1-2-write-claim-ack"),
@@ -117,8 +183,13 @@ def results(root: ET.Element) -> dict[str, str]:
     }
     outcomes = {f"{name}[{key}]": "missing" for name, paths in expected.items() for key in paths}
     outcomes.update(dict.fromkeys(CHALLENGES, "missing"))
+    witnesses: dict[str, set[str]] = {key: set() for key in BOUNDARIES}
     for case in root.iter("testcase"):
         name = case.attrib["name"]
+        family = name.partition("[")[0]
+        if family in witnesses:
+            witnesses[family].add(name)
+            outcomes.setdefault(name, "missing")
         if (
             name not in outcomes
             or outcomes[name] != "missing"
@@ -150,6 +221,9 @@ def results(root: ET.Element) -> dict[str, str]:
             )
         else:
             outcomes[name] = "passed"
+    for family, names in witnesses.items():
+        if len(names) != BOUNDARIES[family]:
+            outcomes[f"coverage/{family}"] = "inconclusive" if names else "missing"
     for challenge, (name, key) in CHALLENGES.items():
         control = f"{name}[{key}]"
         if outcomes[challenge] == "passed" and outcomes[control] != "passed":
@@ -174,6 +248,15 @@ def main() -> int:
                 "--show-capture=no",
                 "--timeout=60",
                 f"--junitxml={xml}",
+                "tests/unit/test_recovery_decisions.py",
+                "tests/unit/test_continuity_dimensions.py",
+                "tests/unit/test_quota_replay.py",
+                "tests/integration/test_continuity_dimensions_public.py",
+                "tests/integration/test_recovery_store.py",
+                "tests/integration/test_recovery_routes.py",
+                "tests/unit/test_continuity_boundaries.py",
+                "tests/unit/test_stream_boundaries.py",
+                "tests/integration/test_transaction_boundaries.py",
                 "tests/integration/test_virtual_writes.py",
                 "tests/integration/test_virtual_streams.py",
                 "tests/integration/continuity_refusal_cases.py",

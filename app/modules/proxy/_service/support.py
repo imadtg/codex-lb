@@ -48,6 +48,7 @@ from app.modules.api_keys.service import (
     ApiKeyUsageReservationData,
 )
 from app.modules.model_sources.selection import ResponsesModelSourceOwnership
+from app.modules.proxy import quota_trace
 from app.modules.proxy._load_balancer.model_eligibility import known_model_omission
 from app.modules.proxy.affinity import _AffinityPolicy
 from app.modules.proxy.affinity_observation import AffinityObservation
@@ -1425,6 +1426,9 @@ class _WebSocketRequestState:
     durable_capability_lineage_required: bool = False
     file_required_preferred_account: bool = False
     durable_owner_bound_full_resend: bool = False
+    quota_observation: quota_trace.QuotaTrace | None = field(
+        default_factory=quota_trace.current, repr=False, compare=False
+    )
     # Only a portable, independently verified bridge resend can defer quota
     # recovery from the socket reader to the operation-owning stream.
     bridge_quota_handoff_eligible: bool = False

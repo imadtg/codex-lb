@@ -66,6 +66,7 @@ from app.modules.api_keys.service import (
     ApiKeyData,
     ApiKeyUsageReservationData,
 )
+from app.modules.proxy import quota_trace
 from app.modules.proxy._service.api_key_usage import (
     _API_KEY_RESERVATION_HEARTBEAT_SECONDS as _API_KEY_RESERVATION_HEARTBEAT_SECONDS,
 )
@@ -326,6 +327,7 @@ from app.modules.proxy.request_policy import (
     retain_configuration_update_effort,
 )
 from app.modules.proxy.selection_errors import USAGE_LIMIT_REACHED
+from app.modules.proxy.usage_refusal import QUOTA_ATTEMPT_CEILING
 
 logger = logging.getLogger("app.modules.proxy.service")
 T = TypeVar("T")
@@ -1954,6 +1956,8 @@ class _HTTPBridgeStreamingMixin:
         del suppress_text_done_events
         dead_owner_anchor = False
         dead_owner_process_epoch_mismatch = False
+        if (observation := quota_trace.current()) is not None:
+            observation.surface = "bridge"
         request_id = _denied_anchor_request_id or ensure_request_id()
         retain_configuration_update_effort(payload)
         dashboard_settings = await _service_get_settings_cache().get()
@@ -5824,295 +5828,329 @@ class _HTTPBridgeStreamingMixin:
                 retry_preferred_account_id = request_state.preferred_account_id
                 allow_previous_response_recovery_rebind = True
 
-            try:
-                while True:
-                    try:
-                        session = await self._get_or_create_http_bridge_session(
-                            bridge_session_key,
-                            headers=dict(session_creation_headers),
-                            affinity=affinity,
-                            api_key=api_key,
-                            request_model=retry_payload.model,
-                            request_service_tier=request_state.requested_service_tier,
-                            idle_ttl_seconds=_effective_http_bridge_idle_ttl_seconds(
-                                affinity=affinity,
-                                idle_ttl_seconds=idle_ttl_seconds,
-                                codex_idle_ttl_seconds=codex_idle_ttl_seconds,
-                                prompt_cache_idle_ttl_seconds=prompt_cache_idle_ttl_seconds,
-                            ),
-                            max_sessions=max_sessions,
-                            previous_response_id=retry_previous_response_id,
-                            gateway_safe_mode=runtime_config.gateway_safe_mode,
-                            allow_forward_to_owner=False,
-                            forwarded_request=False,
-                            allow_previous_response_recovery_rebind=allow_previous_response_recovery_rebind,
-                            session_header_fallback_key=session_header_fallback_key,
-                            durable_lookup=durable_lookup,
-                            request_stage=retry_request_stage,
-                            preferred_account_id=retry_preferred_account_id,
-                            preferred_account_has_continuity_provenance=preferred_account_has_continuity_provenance,
-                            fallback_on_preferred_account_unavailable=not (
-                                file_required_preferred_account
-                                or (
-                                    recovery_path == "local_previous_response_same_owner_fresh_replay"
-                                    and retry_preferred_account_id is not None
-                                )
-                            ),
-                            request_usage_budget=estimate_api_key_request_usage(retry_payload),
-                            request_deadline=request_deadline,
-                            exclude_account_ids=request_state.excluded_account_ids or None,
-                            deferred_account_backoff_lifecycle=request_state.deferred_account_backoff_lifecycle,
-                            defer_account_health_writes=request_state.api_key_reservation is not None,
-                        )
-                    except ProxyResponseError as capacity_exc:
-                        if quota_rejected_full_resend and refused is not None:
-                            failure = refused.after_bridge_failure(capacity_exc, now=clock.time())
-                            if failure is not capacity_exc:
-                                raise failure from capacity_exc
-                        wait_plan = _http_bridge_capacity_wait_plan(
-                            capacity_exc, request_deadline=request_deadline, now=clock.monotonic()
-                        )
-                        if wait_plan is None:
-                            raise
-                        bounded_wait_seconds, account_capacity_wait_seconds, message = wait_plan
-                        logger.info(
-                            "Waiting for an account to recover before retrying HTTP bridge local recovery session "
-                            "request_id=%s model=%s sleep_seconds=%.1f recovery_hint_seconds=%.1f path=%s error=%s",
-                            request_id,
-                            retry_payload.model,
-                            bounded_wait_seconds,
-                            account_capacity_wait_seconds,
-                            recovery_path,
-                            message,
-                        )
-                        async for line in _iter_account_capacity_wait_sse(
-                            request_id=request_id,
-                            reason=message,
-                            sleep_seconds=bounded_wait_seconds,
-                            emit_keepalives=not propagate_http_errors,
-                            request_state=request_state,
-                            scheduler=scheduler,
-                            clock=clock,
-                        ):
-                            yield line
-                        if clock.monotonic() >= request_deadline:
-                            raise
-                        continue
-                    break
-            except BaseException:
-                raise
-            _record_bridge_reattach(path=recovery_path, outcome="success")
-
-            local_recovery_scope_id = ensure_request_scope_id() if original_request_unanchored else None
-            if local_recovery_scope_id is not None:
-                _reserve_http_bridge_unanchored_handoff(
-                    session,
-                    request_scope_id=local_recovery_scope_id,
-                )
-            retry_request_state: _WebSocketRequestState | None = None
-            retry_unowned_lifecycle: _DeferredAccountBackoffLifecycle | None = None
-            try:
-                retry_api_key_reservation = api_key_reservation
-                retry_reservation_reacquired = False
-                if api_key is not None and api_key_reservation is not None:
-                    retry_api_key_reservation = await self._reserve_websocket_api_key_usage(
-                        api_key,
+            while True:
+                try:
+                    session = await self._get_or_create_http_bridge_session(
+                        bridge_session_key,
+                        headers=dict(session_creation_headers),
+                        affinity=affinity,
+                        api_key=api_key,
                         request_model=retry_payload.model,
-                        request_service_tier=_normalize_service_tier_value(
-                            dict(retry_payload.to_payload()).get("service_tier"),
+                        request_service_tier=request_state.requested_service_tier,
+                        idle_ttl_seconds=_effective_http_bridge_idle_ttl_seconds(
+                            affinity=affinity,
+                            idle_ttl_seconds=idle_ttl_seconds,
+                            codex_idle_ttl_seconds=codex_idle_ttl_seconds,
+                            prompt_cache_idle_ttl_seconds=prompt_cache_idle_ttl_seconds,
+                        ),
+                        max_sessions=max_sessions,
+                        previous_response_id=retry_previous_response_id,
+                        gateway_safe_mode=runtime_config.gateway_safe_mode,
+                        allow_forward_to_owner=False,
+                        forwarded_request=False,
+                        allow_previous_response_recovery_rebind=allow_previous_response_recovery_rebind,
+                        session_header_fallback_key=session_header_fallback_key,
+                        durable_lookup=durable_lookup,
+                        request_stage=retry_request_stage,
+                        preferred_account_id=retry_preferred_account_id,
+                        preferred_account_has_continuity_provenance=preferred_account_has_continuity_provenance,
+                        fallback_on_preferred_account_unavailable=not (
+                            file_required_preferred_account
+                            or (
+                                recovery_path == "local_previous_response_same_owner_fresh_replay"
+                                and retry_preferred_account_id is not None
+                            )
                         ),
                         request_usage_budget=estimate_api_key_request_usage(retry_payload),
+                        request_deadline=request_deadline,
+                        exclude_account_ids=request_state.excluded_account_ids or None,
+                        deferred_account_backoff_lifecycle=request_state.deferred_account_backoff_lifecycle,
+                        defer_account_health_writes=request_state.api_key_reservation is not None,
                     )
-                    retry_reservation_reacquired = True
-                    retry_unowned_lifecycle = begin_bridge_lifecycle(retry_api_key_reservation)
-
-                retry_request_state, retry_text_data = prepare_bridge_request(
-                    retry_payload,
-                    reservation=retry_api_key_reservation,
-                )
-                if projected_client_history_checkpoint:
-                    apply_client_history_checkpoint(retry_request_state)
-                if recovery_path == "local_previous_response_same_owner_fresh_replay":
-                    # Completion must remember the client's full history, not the sanitized retry input.
-                    retry_request_state.input_item_count = raw_input_count
-                    retry_request_state.input_full_fingerprint = raw_input_fingerprint
-                local_previous_response_recovery = recovery_path in {
-                    "local_previous_response_error",
-                    "local_previous_response_fresh_replay",
-                    "local_previous_response_same_owner_fresh_replay",
-                }
-                # A recovery request is the one bounded server-side replay;
-                # prevent a second cooldown bypass if this fresh socket also
-                # fails before response.created.
-                if local_previous_response_recovery:
-                    retry_request_state.replay_count = max(1, request_state.replay_count + 1)
-                retry_request_state.verified_stale_anchor_replay = recovery_path in {
-                    "local_previous_response_fresh_replay",
-                    "local_previous_response_same_owner_fresh_replay",
-                }
-                if retry_request_state.verified_stale_anchor_replay:
-                    retry_request_state.verified_stale_anchor_retry_circuit_generation_captured = (
-                        verified_stale_anchor_generation_captured
-                    )
-                    retry_request_state.verified_stale_anchor_retry_circuit_key = verified_stale_anchor_circuit_key
-                    retry_request_state.verified_stale_anchor_retry_circuit_generation = (
-                        verified_stale_anchor_generation
-                    )
-                    retry_request_state.verified_stale_anchor_quarantine_generation = (
-                        verified_stale_anchor_quarantine_generation
-                    )
-                    retry_request_state.verified_stale_anchor_quarantine_local_failure_fence = (
-                        verified_stale_anchor_quarantine_local_failure_fence
-                    )
-                # Keep the durable operation identity attached to the
-                # server-owned recovery attempt. Re-registering the same
-                # fingerprint would be interpreted as an already-dispatched
-                # unknown operation and suppress the intended one-shot replay.
-                retry_request_state.operation_id = request_state.operation_id
-                retry_request_state.operation_fingerprint = request_state.operation_fingerprint
-                retry_request_state.operation_parent_response_id = request_state.operation_parent_response_id
-                retry_request_state.operation_registered = request_state.operation_registered
-                retry_request_state.operation_session_id = request_state.operation_session_id
-                retry_request_state.operation_owner_epoch = request_state.operation_owner_epoch
-                retry_request_state.operation_persisted_response_id = request_state.operation_persisted_response_id
-                retry_request_state.operation_rebind_required = request_state.operation_rebind_required
-                # An anchored recovery replays the proxy's own anchor, so the
-                # retry inherits its provenance. Without this the retry looks
-                # client-anchored: diagnostics report
-                # ``previous_response_source=client_supplied`` for an id no
-                # client sent, ``_http_bridge_request_state_wedged_reattach``
-                # cannot recognise the reattach, and an upstream denial of the
-                # anchor is not attributable to this proxy. The anchor-free
-                # recovery paths carry no anchor at all, so the flag stays
-                # false there and cannot describe an id the retry never sends.
-                retry_request_state.proxy_injected_previous_response_id = (
-                    request_state.proxy_injected_previous_response_id and retry_previous_response_id is not None
-                )
-                retry_request_state.anchor_advanced_from_completed_operation = (
-                    request_state.anchor_advanced_from_completed_operation and retry_previous_response_id is not None
-                )
-                retry_request_state.denied_proxy_injected_anchor_fence_generation_at_prepare = (
-                    request_state.denied_proxy_injected_anchor_fence_generation_at_prepare
-                    if retry_request_state.proxy_injected_previous_response_id
-                    else None
-                )
-                retry_request_state.denied_proxy_injected_anchor_fence_was_already_denied = (
-                    request_state.denied_proxy_injected_anchor_fence_was_already_denied
-                    if retry_request_state.proxy_injected_previous_response_id
-                    else False
-                )
-                retry_request_state.denied_proxy_injected_anchor_fence_response_id = (
-                    request_state.denied_proxy_injected_anchor_fence_response_id
-                    if retry_request_state.proxy_injected_previous_response_id
-                    else None
-                )
-                retry_request_state.denied_proxy_injected_anchor_fence_request_id = (
-                    request_state.denied_proxy_injected_anchor_fence_request_id
-                    if retry_request_state.proxy_injected_previous_response_id
-                    else None
-                )
-                # Carried with the flag above, not separately: the anchor's
-                # retirability depends on whether the payload it was injected
-                # onto was full-resend shaped, and a retry that replays the
-                # anchor replays that shape too.
-                retry_request_state.proxy_injected_anchor_had_full_resend_payload = (
-                    request_state.proxy_injected_anchor_had_full_resend_payload
-                    and retry_request_state.proxy_injected_previous_response_id
-                )
-                if local_previous_response_recovery:
-                    # The prior response.failed/error made the operation
-                    # terminal. Re-enter record_operation so its owner fence
-                    # atomically moves it back to submitted before send.
-                    retry_request_state.operation_rebind_required = True
-                retry_request_state.enforce_openai_sdk_contract = enforce_openai_sdk_contract
-                retry_request_state.affinity_observation = AffinityObservation.retaining_source(
-                    inbound_affinity_observation.source, affinity
-                )
-                _apply_http_bridge_downstream_turn_state(
-                    retry_request_state,
-                    downstream_turn_state=downstream_turn_state,
-                    incoming_turn_state_header=incoming_turn_state_header,
-                )
-                retry_request_state.downstream_turn_state_synthesized = downstream_turn_state_synthesized
-                retry_request_state.transport = _REQUEST_TRANSPORT_HTTP
-                retry_request_state.request_stage = retry_request_stage
-                retry_request_state.preferred_account_id = retry_preferred_account_id
-                retry_request_state.excluded_account_ids.update(request_state.excluded_account_ids)
-
-                if retry_request_state.previous_response_id != retry_previous_response_id:
-                    raise ProxyResponseError(
-                        502,
-                        openai_error(
-                            "bridge_continuity_persistence_failed",
-                            "HTTP response recovery anchor mismatch; retry the request.",
-                        ),
-                    )
-                try:
-                    parsed_retry_body = json.loads(retry_text_data)
-                except (TypeError, json.JSONDecodeError) as parse_exc:
-                    raise ProxyResponseError(
-                        502,
-                        openai_error(
-                            "bridge_continuity_persistence_failed",
-                            "HTTP response recovery payload is invalid; retry the request.",
-                        ),
-                    ) from parse_exc
-                if not isinstance(parsed_retry_body, dict) or (
-                    "previous_response_id" in parsed_retry_body
-                    and parsed_retry_body.get("previous_response_id") != retry_previous_response_id
-                ):
-                    raise ProxyResponseError(
-                        502,
-                        openai_error(
-                            "bridge_continuity_persistence_failed",
-                            "HTTP response recovery anchor mismatch; retry the request.",
-                        ),
-                    )
-
-                retry_events: AsyncGenerator[str, None] = self._stream_http_bridge_session_events(
-                    session,
-                    request_state=retry_request_state,
-                    text_data=retry_text_data,
-                    queue_limit=queue_limit,
-                    propagate_http_errors=propagate_http_errors,
-                    downstream_turn_state=downstream_turn_state,
-                    request_deadline=request_deadline,
-                )
-                try:
-                    async for event_block in retry_events:
-                        yield event_block
-                except ProxyResponseError as retry_exc:
+                except ProxyResponseError as capacity_exc:
                     if quota_rejected_full_resend and refused is not None:
-                        failure = refused.after_bridge_failure(retry_exc, now=clock.time())
-                        if failure is not retry_exc:
-                            raise failure from retry_exc
-                    raise
-                finally:
-                    try:
-                        await retry_events.aclose()
-                    except Exception:
-                        pass
-            except BaseException:
-                if retry_reservation_reacquired and retry_api_key_reservation is not None:
-                    retry_lifecycle = (
-                        retry_request_state.deferred_account_backoff_lifecycle
-                        if retry_request_state is not None
-                        else retry_unowned_lifecycle
+                        failure = refused.after_bridge_failure(capacity_exc, now=clock.time())
+                        if failure is not capacity_exc:
+                            raise failure from capacity_exc
+                    wait_plan = _http_bridge_capacity_wait_plan(
+                        capacity_exc, request_deadline=request_deadline, now=clock.monotonic()
                     )
-                    try:
-                        await release_unowned_bridge_lifecycle(retry_lifecycle, retry_request_state)
-                    except Exception:
-                        logger.warning(
-                            "Failed to release local-recovery HTTP bridge reservation",
-                            exc_info=True,
-                        )
-                raise
-            finally:
+                    if wait_plan is None:
+                        raise
+                    bounded_wait_seconds, account_capacity_wait_seconds, message = wait_plan
+                    logger.info(
+                        "Waiting for an account to recover before retrying HTTP bridge local recovery session "
+                        "request_id=%s model=%s sleep_seconds=%.1f recovery_hint_seconds=%.1f path=%s error=%s",
+                        request_id,
+                        retry_payload.model,
+                        bounded_wait_seconds,
+                        account_capacity_wait_seconds,
+                        recovery_path,
+                        message,
+                    )
+                    async for line in _iter_account_capacity_wait_sse(
+                        request_id=request_id,
+                        reason=message,
+                        sleep_seconds=bounded_wait_seconds,
+                        emit_keepalives=not propagate_http_errors,
+                        request_state=request_state,
+                        scheduler=scheduler,
+                        clock=clock,
+                    ):
+                        yield line
+                    if clock.monotonic() >= request_deadline:
+                        raise
+                    continue
+                _record_bridge_reattach(path=recovery_path, outcome="success")
+
+                local_recovery_scope_id = ensure_request_scope_id() if original_request_unanchored else None
                 if local_recovery_scope_id is not None:
-                    _release_http_bridge_unanchored_handoff(
+                    _reserve_http_bridge_unanchored_handoff(
                         session,
                         request_scope_id=local_recovery_scope_id,
                     )
+                retry_request_state: _WebSocketRequestState | None = None
+                retry_unowned_lifecycle: _DeferredAccountBackoffLifecycle | None = None
+                try:
+                    retry_api_key_reservation = api_key_reservation
+                    retry_reservation_reacquired = False
+                    if api_key is not None and api_key_reservation is not None:
+                        retry_api_key_reservation = await self._reserve_websocket_api_key_usage(
+                            api_key,
+                            request_model=retry_payload.model,
+                            request_service_tier=_normalize_service_tier_value(
+                                dict(retry_payload.to_payload()).get("service_tier"),
+                            ),
+                            request_usage_budget=estimate_api_key_request_usage(retry_payload),
+                        )
+                        retry_reservation_reacquired = True
+                        retry_unowned_lifecycle = begin_bridge_lifecycle(retry_api_key_reservation)
+
+                    retry_request_state, retry_text_data = prepare_bridge_request(
+                        retry_payload,
+                        reservation=retry_api_key_reservation,
+                    )
+                    if projected_client_history_checkpoint:
+                        apply_client_history_checkpoint(retry_request_state)
+                    if recovery_path == "local_previous_response_same_owner_fresh_replay":
+                        # Completion must remember the client's full history, not the sanitized retry input.
+                        retry_request_state.input_item_count = raw_input_count
+                        retry_request_state.input_full_fingerprint = raw_input_fingerprint
+                    local_previous_response_recovery = recovery_path in {
+                        "local_previous_response_error",
+                        "local_previous_response_fresh_replay",
+                        "local_previous_response_same_owner_fresh_replay",
+                    }
+                    # Generic recovery remains single-shot. Only confirmed quota
+                    # refusals can advance the outer loop to another account.
+                    if local_previous_response_recovery:
+                        retry_request_state.replay_count = max(1, request_state.replay_count + 1)
+                    retry_request_state.bridge_quota_handoff_eligible = quota_rejected_full_resend
+                    retry_request_state.verified_stale_anchor_replay = recovery_path in {
+                        "local_previous_response_fresh_replay",
+                        "local_previous_response_same_owner_fresh_replay",
+                    }
+                    if retry_request_state.verified_stale_anchor_replay:
+                        retry_request_state.verified_stale_anchor_retry_circuit_generation_captured = (
+                            verified_stale_anchor_generation_captured
+                        )
+                        retry_request_state.verified_stale_anchor_retry_circuit_key = verified_stale_anchor_circuit_key
+                        retry_request_state.verified_stale_anchor_retry_circuit_generation = (
+                            verified_stale_anchor_generation
+                        )
+                        retry_request_state.verified_stale_anchor_quarantine_generation = (
+                            verified_stale_anchor_quarantine_generation
+                        )
+                        retry_request_state.verified_stale_anchor_quarantine_local_failure_fence = (
+                            verified_stale_anchor_quarantine_local_failure_fence
+                        )
+                    # Keep the durable operation identity attached to the
+                    # server-owned recovery attempt. Re-registering the same
+                    # fingerprint would be interpreted as an already-dispatched
+                    # unknown operation and suppress the intended one-shot replay.
+                    retry_request_state.operation_id = request_state.operation_id
+                    retry_request_state.operation_fingerprint = request_state.operation_fingerprint
+                    retry_request_state.operation_parent_response_id = request_state.operation_parent_response_id
+                    retry_request_state.operation_registered = request_state.operation_registered
+                    retry_request_state.operation_session_id = request_state.operation_session_id
+                    retry_request_state.operation_owner_epoch = request_state.operation_owner_epoch
+                    retry_request_state.operation_persisted_response_id = request_state.operation_persisted_response_id
+                    retry_request_state.operation_rebind_required = request_state.operation_rebind_required
+                    # An anchored recovery replays the proxy's own anchor, so the
+                    # retry inherits its provenance. Without this the retry looks
+                    # client-anchored: diagnostics report
+                    # ``previous_response_source=client_supplied`` for an id no
+                    # client sent, ``_http_bridge_request_state_wedged_reattach``
+                    # cannot recognise the reattach, and an upstream denial of the
+                    # anchor is not attributable to this proxy. The anchor-free
+                    # recovery paths carry no anchor at all, so the flag stays
+                    # false there and cannot describe an id the retry never sends.
+                    retry_request_state.proxy_injected_previous_response_id = (
+                        request_state.proxy_injected_previous_response_id and retry_previous_response_id is not None
+                    )
+                    retry_request_state.anchor_advanced_from_completed_operation = (
+                        request_state.anchor_advanced_from_completed_operation
+                        and retry_previous_response_id is not None
+                    )
+                    retry_request_state.denied_proxy_injected_anchor_fence_generation_at_prepare = (
+                        request_state.denied_proxy_injected_anchor_fence_generation_at_prepare
+                        if retry_request_state.proxy_injected_previous_response_id
+                        else None
+                    )
+                    retry_request_state.denied_proxy_injected_anchor_fence_was_already_denied = (
+                        request_state.denied_proxy_injected_anchor_fence_was_already_denied
+                        if retry_request_state.proxy_injected_previous_response_id
+                        else False
+                    )
+                    retry_request_state.denied_proxy_injected_anchor_fence_response_id = (
+                        request_state.denied_proxy_injected_anchor_fence_response_id
+                        if retry_request_state.proxy_injected_previous_response_id
+                        else None
+                    )
+                    retry_request_state.denied_proxy_injected_anchor_fence_request_id = (
+                        request_state.denied_proxy_injected_anchor_fence_request_id
+                        if retry_request_state.proxy_injected_previous_response_id
+                        else None
+                    )
+                    # Carried with the flag above, not separately: the anchor's
+                    # retirability depends on whether the payload it was injected
+                    # onto was full-resend shaped, and a retry that replays the
+                    # anchor replays that shape too.
+                    retry_request_state.proxy_injected_anchor_had_full_resend_payload = (
+                        request_state.proxy_injected_anchor_had_full_resend_payload
+                        and retry_request_state.proxy_injected_previous_response_id
+                    )
+                    if local_previous_response_recovery:
+                        # The prior response.failed/error made the operation
+                        # terminal. Re-enter record_operation so its owner fence
+                        # atomically moves it back to submitted before send.
+                        retry_request_state.operation_rebind_required = True
+                    retry_request_state.enforce_openai_sdk_contract = enforce_openai_sdk_contract
+                    retry_request_state.affinity_observation = AffinityObservation.retaining_source(
+                        inbound_affinity_observation.source, affinity
+                    )
+                    _apply_http_bridge_downstream_turn_state(
+                        retry_request_state,
+                        downstream_turn_state=downstream_turn_state,
+                        incoming_turn_state_header=incoming_turn_state_header,
+                    )
+                    retry_request_state.downstream_turn_state_synthesized = downstream_turn_state_synthesized
+                    retry_request_state.transport = _REQUEST_TRANSPORT_HTTP
+                    retry_request_state.request_stage = retry_request_stage
+                    retry_request_state.preferred_account_id = retry_preferred_account_id
+                    retry_request_state.excluded_account_ids.update(request_state.excluded_account_ids)
+
+                    if retry_request_state.previous_response_id != retry_previous_response_id:
+                        raise ProxyResponseError(
+                            502,
+                            openai_error(
+                                "bridge_continuity_persistence_failed",
+                                "HTTP response recovery anchor mismatch; retry the request.",
+                            ),
+                        )
+                    try:
+                        parsed_retry_body = json.loads(retry_text_data)
+                    except (TypeError, json.JSONDecodeError) as parse_exc:
+                        raise ProxyResponseError(
+                            502,
+                            openai_error(
+                                "bridge_continuity_persistence_failed",
+                                "HTTP response recovery payload is invalid; retry the request.",
+                            ),
+                        ) from parse_exc
+                    if not isinstance(parsed_retry_body, dict) or (
+                        "previous_response_id" in parsed_retry_body
+                        and parsed_retry_body.get("previous_response_id") != retry_previous_response_id
+                    ):
+                        raise ProxyResponseError(
+                            502,
+                            openai_error(
+                                "bridge_continuity_persistence_failed",
+                                "HTTP response recovery anchor mismatch; retry the request.",
+                            ),
+                        )
+
+                    retry_events: AsyncGenerator[str, None] = self._stream_http_bridge_session_events(
+                        session,
+                        request_state=retry_request_state,
+                        text_data=retry_text_data,
+                        queue_limit=queue_limit,
+                        propagate_http_errors=propagate_http_errors,
+                        downstream_turn_state=downstream_turn_state,
+                        request_deadline=request_deadline,
+                    )
+                    try:
+                        async for event_block in retry_events:
+                            yield event_block
+                        return
+                    finally:
+                        try:
+                            await retry_events.aclose()
+                        except Exception:
+                            pass
+                except BaseException as retry_exc:
+                    if retry_reservation_reacquired and retry_api_key_reservation is not None:
+                        retry_lifecycle = (
+                            retry_request_state.deferred_account_backoff_lifecycle
+                            if retry_request_state is not None
+                            else retry_unowned_lifecycle
+                        )
+                        try:
+                            await release_unowned_bridge_lifecycle(retry_lifecycle, retry_request_state)
+                        except Exception:
+                            logger.warning(
+                                "Failed to release local-recovery HTTP bridge reservation",
+                                exc_info=True,
+                            )
+                            raise retry_exc
+                    if (
+                        not quota_rejected_full_resend
+                        or refused is None
+                        or not isinstance(retry_exc, ProxyResponseError)
+                        or retry_request_state is None
+                        or retry_request_state.usage_refusal is None
+                        or retry_exc.status_code != 429
+                    ):
+                        raise
+                    # Only a provider refusal recorded by the owning reader can
+                    # move this operation. A local 429 alone is never authority.
+                    async with session.pending_lock:
+                        pending = any(p is not retry_request_state for p in session.pending_requests)
+                    if (
+                        not retry_request_state.before_acceptance(has_other_pending_requests=pending)
+                        or session.account.id in retry_request_state.excluded_account_ids
+                        or retry_request_state.replay_count + 1 >= QUOTA_ATTEMPT_CEILING
+                        or clock.monotonic() >= request_deadline
+                    ):
+                        failure = refused.after_bridge_failure(retry_exc, now=clock.time())
+                        if failure is not retry_exc:
+                            raise failure from retry_exc
+                        raise
+                    refused = retry_request_state.usage_refusal.earliest(refused)
+                    await reset_previous_response_recovery_operation_spool(session, retry_request_state)
+                    await self._reset_http_bridge_session_after_local_terminal_error(
+                        session,
+                        error_code="stream_incomplete",
+                        error_message=_HTTP_BRIDGE_LOCAL_RESET_MESSAGE,
+                        probe_owner=retry_request_state,
+                        preserve_error=retry_exc,
+                    )
+                    fresh_replay_excluded_account_ids.update(retry_request_state.excluded_account_ids)
+                    fresh_replay_excluded_account_ids.add(session.account.id)
+                    request_state = retry_request_state
+                    durable_full_resend_fresh_payload = retry_payload
+                    switch_to_account_neutral_replay(
+                        event="quota_recover_fresh_resend",
+                        detail="outcome=quota_rejected",
+                        preserve_operation=True,
+                    )
+                    request_state.replay_count = retry_request_state.replay_count
+                finally:
+                    if local_recovery_scope_id is not None:
+                        _release_http_bridge_unanchored_handoff(
+                            session,
+                            request_scope_id=local_recovery_scope_id,
+                        )
         finally:
             if initial_handoff_scope_id is not None:
                 _release_http_bridge_unanchored_handoff(

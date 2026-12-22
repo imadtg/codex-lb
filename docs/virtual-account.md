@@ -59,11 +59,19 @@ uv run --frozen python -m scripts.audit_provider --client-version 0.179.0 --repo
 The [lifecycle generator](../scripts/virtual_lifecycle.py) enumerates event orderings at selected synchronization points. A timeout bounds a stuck test. It never proves that a particular race occurred. The full verifier requires this sweep and the separate packaged-client checks. Run the standalone lifecycle command above to investigate storage, stream isolation and quota handling without installing T3.
 
 - **Storage.** Cancel a background batch before writing or before acknowledgement, or allow it to finish. Insert a successor claim at every position or omit it. Independently vary whether a prefix has already been written and whether another event remains queued for that operation. Exercise both storage formats. A second operation shares the queue. Check the settlement decision, reject stale finalization and reconstruct both histories through fresh SQLite connections.
-- **Overlapping streams.** Move the peer completion through every gap in a disconnect, return and completion sequence. Disconnect after creation or text on each HTTP route. The new request reuses the session identity. The fake provider sends the old terminal late. Check the delivered identities and deltas, exact dispatch count and reservation cleanup.
+- **Overlapping streams.** Move the peer completion through every gap in a disconnect, return and completion sequence. Interrupt the header write or disconnect after creation or text on each HTTP route. The new request reuses the session identity. The fake provider sends the old terminal late. Check the delivered identities and deltas, exact dispatch count and reservation cleanup.
 - **Refusals.** Cross generic native, Codex native and `/v1` callers with pool size, error shape, measured or missing deadline, and which side of HTTP commitment receives the last refusal. Direct HTTP checks wait for a real heartbeat on generic streams. Native streams can send headers without a heartbeat. A separate bridge matrix holds the final refusal until it observes the second request commit. It checks both reset orders, missing evidence, single-account and message-only failures under both response contracts. No test expects an already committed HTTP status to change.
 - **Fault detection.** In isolated tests, discard a cancellation signal, truncate a recovered transcript or mislabel a response. Each challenge requires its own clean control and its designated assertion. Missing, repeated, skipped and broken cases cannot satisfy the gate.
 
-Each key in the JSON report is a pytest case name. To replay one schedule, select its exact node in an isolated environment. For example, with a disposable SQLite URL exported as both `CODEX_LB_TEST_DATABASE_URL` and `CODEX_LB_DATABASE_URL`:
+The lifecycle command also runs three sets of checks at finer boundaries.
+
+- [Transaction visibility](../tests/integration/test_transaction_boundaries.py) pauses a SQLite writer after flush and after commit, reads from an independent connection and starts a successor claim. It checks that the old owner can no longer append. A separate matrix releases an empty or occupied session, with and without a replacement owner.
+- [Provider reads](../tests/unit/test_stream_boundaries.py) inject EOF, a connection reset or task cancellation before and after each frame of a synthetic text response. The verifier checks the delivered prefix and pending tasks. A virtual clock crosses the first heartbeat and the creation and text deadlines. This layer observes the startup reader. The overlapping stream tests exercise the ASGI routes.
+- [History](../tests/unit/test_continuity_boundaries.py) compares the ordered request at each of nine successive relocations. It also challenges prefix identity, truncates exchanges, changes local tool declarations and varies search history and metadata. Transport labels select production decisions. No sockets open in this layer.
+
+The stock verifier additionally runs four account transfers through the packaged T3 server and Codex. It independently varies restarting the server between turns and closing the client connection before dispatch of the second turn. The first account refuses that turn. The second must receive the previous answer and the follow-up exactly once. T3 must persist two completed runs. All provider responses are synthetic.
+
+The JSON report uses pytest case names and flags incomplete groups under `coverage/`. To replay one schedule, select its exact node in an isolated environment. For example, with a disposable SQLite URL exported as both `CODEX_LB_TEST_DATABASE_URL` and `CODEX_LB_DATABASE_URL`:
 
 ```sh
 uv run --frozen python -m pytest 'tests/integration/test_virtual_writes.py::test_write_schedule[chunks_v2-2-claim-cancel]'
@@ -120,3 +128,69 @@ Before removing the single-purpose completed-output test, we ran it and the gene
 The cancellation comparison used four handwritten cases and seven generated schedules with clean controls. Both caught ignored cancellation and cancellation loss following a claim. Only the generated schedules checked for a truncated replay. Only the handwritten test caught cancellation loss when the extracted batch left its operation queue empty.
 
 Adding an independent queued-tail choice doubled those seven schedules to fourteen. The same four deliberate faults now all trigger generated assertions. The lifecycle gate runs all 88 write schedules. A different random route seed cannot explore a missing queue state. This experiment covers one test family and gives no guarantee of equivalence elsewhere.
+
+### December 21 comparison across 98 families
+
+The [fixed sample](evidence/continuity-overlap-2026-12-21.json) records fault locations on `9731f9b8c` and the detections for each handwritten test family. Most faults reverse a branch the first time a particular outcome occurs. Others deliberately change behavior, such as dropping a previous assistant message. Count a detection only when the unmodified case passed, the fault ran and an assertion or explicit generated check failed. Exclude timeouts and unrelated exceptions.
+
+The rerun reproduced every handwritten detection and all 57 prior harness detections. Adding the boundary checks brought the combined total to 127 of 192. The harness matched every sampled detection for 54 families, some for 13 and none for 31. Of the 65 misses, 20 ran without a failed check and 45 were unobserved. Keep the handwritten checks. For 23 of the 54 complete matches the sample contained only one fault.
+
+The 436 lifecycle cases and four packaged transfers passed with synthetic responses. Removing the prior answer during bridge submission made the packaged retry test fail. A separate 300 seeds beginning at 910000 passed 2,700 handoffs with intact code. These counts measure a selected sample of failure modes and give no estimate of the live failure rate.
+
+### December 21 recovery checks
+
+The next [comparison](evidence/continuity-overlap-2026-12-21.json) kept the same production snapshot and fault IDs. The additional checks exercise cold bridge recovery, persistent records, retry decisions and account ownership. The combined checks caught 163 of 192 faults, including the previous 127. They matched the handwritten detections in full for 72 families, in part for 12 and missed 14. Of those 72 matches, 28 had only one sampled fault. Twenty injections were unobserved, eight ran without a failed check and one produced an unrelated exception. Keep the handwritten checks.
+
+The mutation experiment selects trials using branches exercised by passing controls. It excludes failures already present without injection. It predates the fixes below and the expanded four-account and bridge walks. The fourth site field marks changes relative to upstream `8dcf2562b` for guard injections. For a guard ID, an odd ID challenges a true outcome and an even ID challenges a false outcome. Named challenges instead describe a specific behavioral change.
+
+The [route checks](../tests/integration/test_recovery_routes.py) vary the position of the first available account and the first reset across one through four accounts. They exercise native and `/v1` requests. For each eligible member the last blocking window must clear before dispatch. The first such member determines the pool deadline. Once output is visible, an earlier reset does not authorize replay.
+
+The [selector checks](../tests/unit/test_recovery_decisions.py) cover one through four ordered members. A member can be paused or have one of 16 pairs of window deadlines from zero to three hours. The selector runs at four successive hours on retained state. This gives 88,740 ordered pools and 354,960 comparisons. Credential changes, unmeasured usage, traffic races and sticky routing fall outside this bounded enumeration and have separate tests.
+
+The new cases exposed three issues in unmodified code. Forced HTTP could forget quota evidence after projecting search history. Direct WebSocket and a verified bridge follow-up could stop after the second refusal. Extra retries require a distinct subscription refusal before acceptance, a portable turn, the original time budget and fewer than 64 attempts. The bridge rebinds the same durable operation under the new owner before sending. Tests check the stored operation and provider account at each submission, the transcript sent to each replacement and the final reservation outcomes.
+
+The 614-case lifecycle run passed before the final bridge expansion. Focused reruns then checked the changed bridge, ordered selection and stopping conditions. Together the runs cover the 660 current case names, including 510 results carried forward from the earlier run. This is local evidence with a simulated provider. The packaged clients and fixed mutation sample were exercised against the earlier snapshot.
+
+### Using historical workloads
+
+The [anonymous profile](evidence/continuity-shapes-2026-12-21.json) contains counts only. From December 17–21 the available journal had 2,588 payload decisions and 352 selections. The latter showed 9 one-candidate, 103 two-candidate and 240 four-candidate selections. Candidate count alone cannot establish which accounts could have served a request. The available records lacked per-candidate measurements and correlated terminal events.
+
+Run the profile against the local projection function in disposable state. Replace the input file with the output of `uv run --frozen python -m scripts.continuity_shapes < journal.txt` to use a new text log.
+
+```sh
+(
+  state=$(mktemp -d) || exit 1
+  export CODEX_LB_DATA_DIR="$state" CODEX_LB_ENCRYPTION_KEY_FILE="$state/key"
+  export CODEX_LB_DATABASE_URL="sqlite+aiosqlite:///$state/store.db"
+  export CODEX_LB_TEST_DATABASE_URL="$CODEX_LB_DATABASE_URL"
+  uv run --frozen python -m scripts.replay_shapes < docs/evidence/continuity-shapes-2026-12-21.json
+)
+```
+
+The first replay covered 1,351 distinct prefix and suffix lengths, up to 908 items. Each synthetic history was accepted intact and its counterpart with a missing tool result was refused. Only lengths were replayed. The offline snapshot contained 119,167 request rows including deleted records from March 27 through December 20. Of 3,105 recent bridge operations, 3,078 referenced a parent. For 2,646 a unique complete immediate parent was available within the same account and session. No anchored chain reached a root under that strict check. Missing records, incomplete transcripts and legitimate account or session changes limit reconstruction. No historical error rate can be inferred from these counts.
+
+On a loaded host, 100,000 selector comparisons took 13.53 seconds. The mixed account and history run used 128 seeds from 2751011 with 1,024 steps per seed. It took 56.10 seconds and found no violations. The four packaged transfers with simulated provider responses took 35–82 seconds each. A model step, a public request and a packaged client run exercise different layers. For repeated testing, explore distinct legal transitions first, then take representative sequences through storage, transport and clients. Preserve explicit unsafe controls even when they are absent from the profile.
+
+### Rechecking the 29 misses
+
+All 29 faults that escaped the previous comparison triggered assertions on the unchanged pre-fix build after expanding the checks. The [recheck](evidence/continuity-recheck-2026-12-21.json) links each fault to its passing control and detecting test. The handwritten checks needed 26 controls and the expanded checks needed 24. Exceptions, failed controls and timeouts received no credit. The frozen build lacks the new telemetry, so the small-pool trials retained the route assertions and omitted the telemetry assertions.
+
+The original misses included 20 branches the sample never exercised, eight injections that failed to trigger an assertion and one exception. The checks now vary pool size from one to four, the form and timing of an error, the source of the transcript, tool batch size and ordering, caller scope, interrupted writes and reconnect cleanup. Testing the unique completed branch caught a fault missed with a pending tool. Observing the actual HTTP response exposed an empty or interrupted reply previously hidden by the test transport raising an exception.
+
+Together with the previous 163 detections, this covers the 192 sampled faults across 98 handwritten families. Only the misses were rerun. The exercise used the known faults to choose cases, and 41 families have just one sampled fault. A match on a guard does not prove that every original assertion, timing or failure mode is covered. Keep the original tests until independent changes and fresh challenges demonstrate equivalent protection.
+
+### Replaying quota incidents
+
+With INFO logging enabled, the proxy records a bounded decision sequence for Responses turns with selection or refusal evidence. It skips simple successes and suppresses sensitive selections. Each account label is a small integer local to one turn. The record includes the post-filter pool, measured primary and secondary blocking windows, constraints, selections, pre-acceptance refusals and the terminal outcome. It contains no prompt, tool output, account ID, key or stable correlation label. Treat timing and pool size as operational data. The maximum is 128 candidate rows across all snapshots and 136 events. An overflow is marked partial.
+
+Check an exported log or follow new incidents without access to the store or provider credentials.
+
+```sh
+uv run --frozen python -m scripts.replay_quota < journal.txt
+journalctl --user -u dev.mise.codex-lb.service -o cat -f -g 'continuity_quota version=2 ' |
+  uv run --frozen python -m scripts.replay_quota --follow
+```
+
+The verifier checks that a refused account stays excluded and compares the exposed reset with the earliest measured opening. Each account must clear both blocking windows. A provider refusal supplies its own deadline. An apparently available spare is a lead to investigate because other eligibility information may be unavailable. Incomplete or restricted evidence is inconclusive. HTTP observes the final application send. A WebSocket terminal can be observed before delivery. Neither proves what a client displayed. Historical logs without version 2 cannot be backfilled.
+
+Follow mode emits one verdict per record. At EOF both modes return counts and at most 20 examples with input line numbers. Exit 1 signals a measured mismatch or reselection. Exit 2 signals missing or inconclusive evidence, including possible unused capacity, when no confirmed violation was found. Exit 0 requires recorded outcomes and no unresolved evidence.

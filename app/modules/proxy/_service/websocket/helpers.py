@@ -372,7 +372,7 @@ from app.modules.proxy.replay_safety import (
     responses_payload_is_account_neutral_fresh_replay,
 )
 from app.modules.proxy.selection_errors import USAGE_LIMIT_REACHED
-from app.modules.proxy.usage_refusal import UsageRefusal
+from app.modules.proxy.usage_refusal import QUOTA_ATTEMPT_CEILING, UsageRefusal
 
 
 def _facade() -> Any:
@@ -1202,6 +1202,19 @@ def _websocket_precreated_retry_error_code(
         message=error_message,
         model=request_state.model,
     )
+    # Only a consecutive walk of distinct, definitively spent accounts
+    # can exceed the ordinary single replay. The bridge has its own budget.
+    if (
+        request_state.usage_refusal is not None
+        and current_account_id is not None
+        and current_account_id not in request_state.excluded_account_ids
+        and 0 < request_state.replay_count == len(request_state.excluded_account_ids) < QUOTA_ATTEMPT_CEILING - 1
+        and request_state.previous_response_id is None
+        and _websocket_response_id(None, payload) is None
+        and is_upstream_usage_limit_rejection(error_code=error_code, message=error_message)
+        and _websocket_accepted_replay_may_exclude_account(request_state)
+    ):
+        return USAGE_LIMIT_REACHED
     if request_state.replay_count >= 1 and not (
         is_model_rejection
         and request_state.model_rejection_replay_count == 0

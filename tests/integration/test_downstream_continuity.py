@@ -724,7 +724,7 @@ async def test_codex_quota_followup(async_client, app_instance, monkeypatch, rou
     await exercise_quota_followup(async_client, app_instance, monkeypatch, route, case, committed=False)
 
 
-async def exercise_quota_followup(async_client, app_instance, monkeypatch, route, case, *, committed):
+async def exercise_quota_followup(async_client, app_instance, monkeypatch, route, case, *, committed, walk=None):
     from app.modules.proxy import api
 
     # Pin the ordering instead of testing how quickly the host can persist two attempts.
@@ -740,13 +740,21 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
     else:
         _install_bridge_settings(monkeypatch, enabled=True)
 
-    count = 1 if case == "single" else 2
-    for i in range(count):
+    pool_size = len(walk) if walk else (1 if case == "single" else 2)
+    count = walk.index(0) + 1 if walk and 0 in walk else pool_size
+    if walk and case in ("local", "accepted"):
+        count = pool_size - 1
+    operations = []
+    for i in range(pool_size):
         await _import_account(async_client, f"quota{i}", f"quota{i}@example.com")
     key = await _key(async_client, "bridge")
     seen = []
     early = int(time.time()) + 3600
     resets = [early, early + 3600] if case != "earlier_spare" else [early + 3600, early]
+
+    if walk:
+        resets = [early + (delay - 1) * 3600 for delay in walk]
+        early = min(resets)
 
     class Socket(_FakeBridgeUpstreamWebSocket):
         account: str
@@ -755,8 +763,18 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
             if not seen:
                 seen.append((self.account, json.loads(text)))
                 return await super().send_text(text)
+            if walk:
+                from app.db.models import HttpBridgeOperationRecord as Operation
+
+                async with SessionLocal() as db:
+                    pending = await db.execute(
+                        select(Operation.operation_id, Account.chatgpt_account_id)
+                        .join(Account, Account.id == Operation.account_id)
+                        .where(Operation.state == "submitted")
+                    )
+                    operations.append(pending.all())
             seen.append((self.account, json.loads(text)))
-            if len(seen) == 3 and case in ("healthy", "catalog", "web_history", "web_gap"):
+            if len(seen) == count + 1 and case in ("healthy", "catalog", "web_history", "web_gap"):
                 return await super().send_text(text)
             self.sent_text.append(text)
             if committed and len(seen) == count + 1:
@@ -769,14 +787,14 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
                 if case == "message_only":
                     detail.pop("type")
                     detail["message"] = "The usage limit has been reached"
-            if case == "local" and len(seen) == 3:
+            if case == "local" and len(seen) == count + 1:
                 detail = {"type": "invalid_request_error", "code": "invalid_request_error", "message": "Invalid input"}
             frame = {
                 "type": "error",
                 "status": 400 if detail.get("code") == "invalid_request_error" else 429,
                 "error": detail,
             }
-            if case == "accepted":
+            if case == "accepted" and (not walk or len(seen) == count + 1):
                 created = {"type": "response.created", "response": {"id": "resp_accepted", "status": "in_progress"}}
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(created)))
                 frame = {
@@ -893,14 +911,16 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
         assert len(seen) == 2 and result.status_code == 502
         return
     if case in ("malformed", "unknown", "accepted"):
-        assert len(seen) == 2
+        assert len(seen) == (count + 1 if walk else 2)
         if case == "accepted":
             assert result.status_code == 200
             terminal = _extract_events(result.text.splitlines())[-1]
             assert terminal["type"] == "response.failed"
             assert terminal["response"]["id"] == "resp_accepted"
             detail = terminal["response"]["error"]
-            assert detail["resets_at"] == early
+            assert detail["resets_at"] == resets[len(seen) - 2]
+            if walk:
+                return
             if route == NATIVE:
                 assert result.headers["x-codex-primary-reset-at"] == str(early)
                 assert result.headers["x-codex-primary-used-percent"] == "100"
@@ -911,7 +931,15 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
                 assert detail["code"] == "usage_limit_reached"
         return
     assert len(seen) == count + 1, result.text
-    if count == 2:
+    if walk:
+        assert len({account for account, _ in seen[1:]}) == count
+        assert len(operations[0]) == 1, operations
+        operation_id = operations[0][0][0]
+        assert operations == [[(operation_id, account)] for account, _ in seen[1:]]
+        for _, body in seen[2:]:
+            assert body["input"] == history
+            assert "previous_response_id" not in body
+    if count >= 2:
         assert seen[2][0] != seen[1][0]
         assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
         assert "previous_response_id" not in seen[2][1]
@@ -958,10 +986,10 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
         while True:
             async with SessionLocal() as session:
                 statuses = list(await session.scalars(select(ApiKeyUsageReservation.status)))
-            if not committed or "reserved" not in statuses:
+            if not (committed or walk) or "reserved" not in statuses:
                 break
             await asyncio.sleep(0.05)
-    if committed:
+    if committed or walk:
         assert len(statuses) == count + 1
     assert statuses.count("finalized") == 1 + int(case in ("healthy", "catalog", "web_history", "web_gap")), statuses
     assert set(statuses) <= {"released", "finalized"}, statuses

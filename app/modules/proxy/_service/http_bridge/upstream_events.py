@@ -56,6 +56,7 @@ from app.core.utils.request_id import reset_request_id, set_request_id
 from app.core.utils.shared_future import wait_on_shared_future
 from app.core.utils.sse import format_sse_event, format_sse_event_from_text
 from app.db.models import Account
+from app.modules.proxy import quota_trace
 from app.modules.proxy._service.api_key_usage import (
     _API_KEY_RESERVATION_HEARTBEAT_SECONDS as _API_KEY_RESERVATION_HEARTBEAT_SECONDS,
 )
@@ -4194,6 +4195,9 @@ class _HTTPBridgeUpstreamEventsMixin:
                 _websocket_event_upstream_error(event_type, payload),
                 now=clock.time(),
             )
+        if quota_refusal and status_request_state is not None:
+            if (trace := status_request_state.quota_observation) is not None:
+                trace.refused(session.account.id, quota_refusal.resets_at)
         if (
             quota_refusal
             and status_request_state is not None
@@ -4205,7 +4209,8 @@ class _HTTPBridgeUpstreamEventsMixin:
             and status_request_state is not None
             and status_request_state.operation_registered
             and status_request_state.bridge_quota_handoff_eligible
-            and status_request_state.replay_count == 0
+            and response_id is None
+            and (status_request_state.replay_count == 0 or status_request_state.verified_stale_anchor_replay)
         ):
             await self._handle_or_defer_precreated_stream_health(
                 status_request_state,
@@ -4528,7 +4533,9 @@ class _HTTPBridgeUpstreamEventsMixin:
                         trigger="capacity_error",
                     )
                 original_account_id = session.account.id
-                retried = staged and await self._retry_http_bridge_precreated_request(session)
+                # The socket reader can outlive the HTTP turn that created it.
+                with quota_trace.bind(status_request_state.quota_observation):
+                    retried = staged and await self._retry_http_bridge_precreated_request(session)
                 if retried:
                     if quota_refusal and session.account.id != original_account_id:
                         # The old penalty is already queued. The replacement owns its

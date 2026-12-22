@@ -63,6 +63,7 @@ from app.core.usage.refresh_policy import usage_freshness_horizon_seconds
 from app.core.utils.time import to_utc_naive, utcnow
 from app.db.models import Account, AccountStatus, AdditionalUsageHistory, StickySessionKind, UsageHistory
 from app.db.snapshot import clone_row
+from app.modules.proxy import quota_trace
 from app.modules.proxy._load_balancer import quota_recovery
 from app.modules.proxy._load_balancer.error_rate import (
     ErrorRateWeightingPolicy,
@@ -726,6 +727,9 @@ class LoadBalancer:
     ) -> AccountSelection:
         if (required_account_is_ownership_constraint or required_continuity_owner) and required_account_id is None:
             raise ValueError("required account ownership flags require required_account_id")
+        trace = quota_trace.current()
+        if trace is not None and (redact_sensitive_details or require_security_work_authorized):
+            trace.suppress()
         # C2-2 routing/overload: resolved once, threaded through every lock section below.
         tunables = self._resolve_routing_tunables(routing_tunables)
 
@@ -906,6 +910,8 @@ class LoadBalancer:
             hard_affinity_owner_excluded: bool = False,
             continuity_owner_no_longer_exists: bool = False,
         ) -> AccountSelection:
+            if trace is not None:
+                trace.choice(None, resets_at)
             if not redact_sensitive_details:
                 record_selection_decision(
                     selected_account_id=None,
@@ -1164,6 +1170,8 @@ class LoadBalancer:
             bool(sticky_key),
             model,
         )
+        if trace is not None:
+            trace.choice(selected_snapshot.id)
         return AccountSelection(
             account=selected_snapshot,
             error_message=None,
