@@ -1812,14 +1812,21 @@ def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonVal
 
 
 def _codex_followup_context(raw: list[dict[str, JsonValue]], stored_count: int) -> range:
-    """Only context strictly between a new completed answer and a user is transparent."""
+    """Bound the unanswered tail. Only developer items in it are transparent to proof."""
     end = len(raw) - 1
     if raw[end].get("role") != "user":
         return range(0)
     start = end
     requires_final_answer = False
-    while start > stored_count and raw[start - 1].get("role") == "developer":
+    while start > stored_count:
         update = raw[start - 1]
+        # A refusal leaves the original user message in the next full resend.
+        # Keep every user in the settlement proof, including retries and steers.
+        if update.get("role") == "user" and update.get("type") in (None, "message"):
+            start -= 1
+            continue
+        if update.get("role") != "developer":
+            break
         if not _codex_trailing_context(update):
             # Plain inline instructions survive chained requests. They are
             # transparent only at a completed native turn, never after tools.

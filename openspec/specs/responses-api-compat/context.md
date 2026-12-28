@@ -887,3 +887,7 @@ An empty routing pool does not show which accounts the request excluded. Record 
 The [verification guide](../../../docs/virtual-account.md) distinguishes a provider refusing the same input in both arms from a proxy making an otherwise usable turn fail. A logical account has the authorized pool's available capacity and recovers at the earliest time any eligible member clears all its blocking windows. The control cannot grant access to another account's files or authorize duplicate work. Compare what reaches the user and inspect dispatches for repeated side effects even when both answers look correct.
 
 Measured history lengths, session reuse and request timing constrain the workload. They cannot identify missing provider events or reconstruct historical eligibility. Count cached selection decisions, fresh Python executions, delivered responses and live observations separately. Reproduction of known faults and an independently selected challenge set answer different questions.
+
+### Unanswered Codex messages across a reset
+
+Automatic resume and manual retries can append user messages and developer updates while the previous completed response stays unchanged. Validate the whole contiguous group against that response. Only the validated developer items are transparent to the proof. User messages still participate and all of them stay in order on the wire. This does not expand recovery for a delta, an unresolved tool call or a response already in progress.

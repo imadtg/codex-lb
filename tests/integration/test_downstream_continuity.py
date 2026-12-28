@@ -646,7 +646,9 @@ async def test_internal_branch_after_owner_loss(async_client, app_instance, monk
             assert "bridge_continuity_persistence_failed" in response.text
 
 
-@pytest.mark.parametrize("phase", ["final_answer", "commentary", "no-user", "changed-prefix", "file"])
+@pytest.mark.parametrize(
+    "phase", ["final_answer", "commentary", "no-user", "changed-prefix", "file", "resume", "retry"]
+)
 async def test_native_model_switch_instructions(async_client, app_instance, monkeypatch, phase):
     first = _ClosingBridgeUpstreamWebSocket("resp_first")
     fresh = _FakeBridgeUpstreamWebSocket("resp_new")
@@ -662,7 +664,7 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
         assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
         return response
 
-    prefix = [{"role": "user", "content": "Start"}]
+    prefix = [{"role": "user", "content": "Start"}] * (279 if phase in ("resume", "retry") else 1)
     initial = _completed(await send("gpt-5.1", prefix))
 
     async def select_account(self, deadline, **kwargs):
@@ -683,14 +685,19 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
         "status": "completed",
     }
     history = [*prefix, result, *updates, {"role": "user", "content": "Continue."}]
-    if phase == "no-user":
+    if phase in ("resume", "retry"):
+        history = [*prefix, result, *updates[:2], history[-1]]
+        if phase == "retry":
+            history.append(updates[2])
+        history.append({"role": "user", "content": "Resume."})
+    elif phase == "no-user":
         history.pop()
     elif phase == "changed-prefix":
         history[0] = {"role": "user", "content": "Rewritten"}
     elif phase == "file":
         updates[0]["content"] = [{"type": "input_file", "file_id": "file_private"}]
     response = await send("gpt-5.4", history)
-    if phase != "final_answer":
+    if phase not in ("final_answer", "resume", "retry"):
         assert response.status_code in ((400, 404, 502, 503) if phase == "file" else (502, 503)) and not fresh.sent_text
         return
     assert _completed(response)["id"] == "resp_new_1"

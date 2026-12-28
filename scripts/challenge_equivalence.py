@@ -311,6 +311,22 @@ def check_prefix():
 
 
 def check_context():
+    # Grow the same unanswered turn as updates and retries arrive. A refusal
+    # adds no new assistant boundary. Every earlier input must survive.
+    update = {"type": "message", "role": "developer", "content": "Continue."}
+    for width in range(1, 6):
+        for sequence in itertools.product(("user", "developer"), repeat=width):
+            if "developer" not in sequence:
+                continue
+            tail = [audit.NEXT if role == "user" else update for role in sequence]
+            for phase, manifest in (("final_answer", {}), ("commentary", {}), ("final_answer", None)):
+                body = [audit.ASK, {**audit.ANSWER, "phase": phase}, *tail]
+                expected = phase == "final_answer" and manifest == {} and sequence[-1] == "user"
+                actual = replay_safety.project_codex_replay_input(
+                    {"input": json.loads(json.dumps(body))}, stored_count=1, pending_tool_calls=manifest
+                )
+                if actual != (body if expected else None):
+                    return "unanswered_context"
     variants = (
         {"status": "in_progress"},
         {"extra": True},
