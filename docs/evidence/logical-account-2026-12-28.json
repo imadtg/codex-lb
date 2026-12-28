@@ -1,0 +1,358 @@
+{
+  "date": "2026-12-28",
+  "production_tree": "e759b60c2418c1ee7baa6bbea500747d401ff1a3",
+  "historical": {
+    "build": "9731f9b8c3bde7d02c11e7f4a03f0d99e824b8b9",
+    "scope": "Reproduction using previously identified witnesses on the archived instrumented tree",
+    "pure": 40,
+    "assertions": 152,
+    "passing_pytest_controls": 113,
+    "total_detected": 192
+  },
+  "operators": {
+    "scope": "In-process comparisons and boolean operators across 16 functions. Counts are substitutions, not user bugs.",
+    "seed": "1937180600060680711",
+    "inventory": 193,
+    "first_draw_invalid_import_alias": {
+      "counts": {
+        "survived": 34,
+        "detected": 39,
+        "unreached": 41,
+        "exception": 14
+      },
+      "freeze": "492652be1e449cd1f84731dff723b6b6d50a891817289ea992314ccd2595d8ad"
+    },
+    "corrected_same_draw": {
+      "counts": {
+        "survived": 38,
+        "detected": 48,
+        "unreached": 26,
+        "exception": 16
+      },
+      "freeze": "a3d36457134c4ed5a47960a09e852b371fbfa0954a4f8a60162e7c88e349ca8e"
+    },
+    "expanded_same_draw": {
+      "counts": {
+        "survived": 37,
+        "detected": 63,
+        "unreached": 12,
+        "exception": 16
+      },
+      "freeze": "3b8664a873968ecb62534796262bd7c23aeada979c9296fa0e7c39396390252d"
+    },
+    "expanded_held_out": {
+      "counts": {
+        "survived": 20,
+        "detected": 32,
+        "exception": 4,
+        "unreached": 9
+      },
+      "freeze": "3b8664a873968ecb62534796262bd7c23aeada979c9296fa0e7c39396390252d"
+    },
+    "decision_differences_after_held_out": 20,
+    "subsequent_detection_of_differences": {
+      "stranded_during_recovery": 7,
+      "premature_backoff_retry": 5,
+      "incomplete_or_lost_prefix": 6,
+      "unverified_context": 2
+    },
+    "retrospective": {
+      "base": {
+        "survived": 61,
+        "detected": 74,
+        "unreached": 38,
+        "exception": 20
+      },
+      "expanded": {
+        "survived": 57,
+        "detected": 95,
+        "unreached": 21,
+        "exception": 20
+      },
+      "full": {
+        "survived": 40,
+        "detected": 116,
+        "unreached": 17,
+        "exception": 20
+      }
+    },
+    "final_digest": "84d58fa65b0859c5ae8f148077eebcf7d4148ad76bb6dd5879519e6cee10afec"
+  },
+  "offline": {
+    "stress": {
+      "workload": {
+        "seed": 1228,
+        "paced": false,
+        "turns": 73050000,
+        "shape_total_variation": 0.0015829082153507948,
+        "compiled_seconds": 10.464224561001174,
+        "rows": 14773,
+        "counts": {
+          "regular": 4096,
+          "rare": 49,
+          "visited_rows": 14773,
+          "lookups": 74934605,
+          "ticks": 2282460,
+          "overlap": 31874984,
+          "stale": 577524,
+          "completed": 27649698,
+          "refusals": 2512643,
+          "stopped": 42887659,
+          "replacement_available": 714739,
+          "after_acceptance": 628038,
+          "shapes": 1351
+        },
+        "violations": {}
+      },
+      "history": {
+        "samples": 4145,
+        "counts": {
+          "text": 884,
+          "long": 4117,
+          "compact": 835,
+          "settled": 855,
+          "owner_change": 582,
+          "search": 742,
+          "pending": 829,
+          "short": 28
+        },
+        "violations": {}
+      },
+      "failover": {
+        "cases": 80,
+        "violations": []
+      },
+      "graph": {
+        "states": 9216,
+        "edges": 276480,
+        "outcomes": {
+          "dispatch": 12868,
+          "stop": 174088,
+          "quota": 89524
+        },
+        "missing": {},
+        "seeds": 0,
+        "first": 0,
+        "length": 0,
+        "violations": {}
+      },
+      "seconds": 60.39530863403343
+    },
+    "paced": {
+      "workload": {
+        "seed": 388611,
+        "paced": true,
+        "turns": 460000000,
+        "shape_total_variation": 0.0006716763456756934,
+        "compiled_seconds": 77.91828814800829,
+        "rows": 14773,
+        "counts": {
+          "regular": 4096,
+          "rare": 49,
+          "visited_rows": 1037,
+          "lookups": 463107780,
+          "ticks": 17300019,
+          "overlap": 185595538,
+          "stale": 24375,
+          "completed": 410097242,
+          "refusals": 4143593,
+          "stopped": 45759165,
+          "replacement_available": 2629071,
+          "after_acceptance": 1035813,
+          "shapes": 1351
+        },
+        "violations": {}
+      },
+      "history": {
+        "samples": 4145,
+        "counts": {
+          "search": 780,
+          "long": 4116,
+          "settled": 821,
+          "compact": 851,
+          "text": 882,
+          "pending": 811,
+          "owner_change": 122,
+          "short": 29
+        },
+        "violations": {}
+      },
+      "failover": {
+        "cases": 80,
+        "violations": []
+      },
+      "graph": {
+        "states": 9216,
+        "edges": 276480,
+        "outcomes": {
+          "dispatch": 12868,
+          "stop": 174088,
+          "quota": 89524
+        },
+        "missing": {},
+        "seeds": 0,
+        "first": 0,
+        "length": 0,
+        "violations": {}
+      },
+      "seconds": 139.9095592109952
+    },
+    "stress_initial_seconds": 120.50554643408395,
+    "stress_duplicate_counts_identical": true
+  },
+  "clients": {
+    "codex": "0.180.0",
+    "t3": "0.1.18-nightly.20261223.6683",
+    "pool": {
+      "stock-pool-reset-0": "passed",
+      "stock-pool-reset-1": "passed",
+      "stock-pool-reset-2": "passed",
+      "stock-pool-transfer": "passed",
+      "stock-transfer": "passed"
+    },
+    "controls": {
+      "stock-early": "passed",
+      "stock-late": "missing_reset",
+      "stock-schedule-restart": "passed",
+      "client:stock-early": "passed",
+      "client:stock-late": "missing_reset",
+      "client:stock-schedule-restart": "passed",
+      "stream:stock-late": "passed"
+    }
+  },
+  "provider": {
+    "fresh": "unavailable",
+    "reason": "All three paused Free access tokens expired before preflight",
+    "archived_comparisons_only": {
+      "provider-drift-2026-12-20.json": {
+        "match": 10
+      },
+      "provider-drift-2026-12-20-second.json": {
+        "match": 10
+      },
+      "provider-drift-2026-12-20-mismatch.json": {
+        "match": 8,
+        "drift": 1,
+        "missing": 1
+      },
+      "provider-drift-2026-12-20-recheck.json": {
+        "match": 9,
+        "missing": 1
+      }
+    }
+  },
+  "historical_log_replay": {
+    "counts": {
+      "non_quota": 192,
+      "completed": 9,
+      "inconclusive": 28,
+      "matched": 3
+    },
+    "examples": [],
+    "diagnostics": {
+      "candidate_set_changed": 23,
+      "constraint/legacy": 132,
+      "empty_pool": 93,
+      "error/unclassified": 192,
+      "owner_or_policy_restricted": 174,
+      "restricted_or_missing_pool": 9,
+      "selection_replaced": 9,
+      "unverified_constraint": 1,
+      "unverified_reauth": 18
+    },
+    "cross_check": {
+      "scope": "Usage snapshots within five minutes before the refusal. Eligibility at the exact decision time remains uncertain.",
+      "quota_records": 31,
+      "matching_earliest_reset": 31,
+      "distinct_resets": 4,
+      "t3_usage_failures": 13,
+      "t3_recorded_reset_minus_snapshot_seconds": {
+        "0": 7,
+        "1": 5,
+        "14": 1
+      }
+    }
+  },
+  "http_pairs": {
+    "seeded": 32,
+    "sampled": 72,
+    "dimensions": 36
+  },
+  "sessions": {
+    "sessions": 420,
+    "distinct_fault_credential_scope_input": 120,
+    "first_covering_seed": 1228000,
+    "covering_count": 120,
+    "additional_range_inclusive": [
+      1229900,
+      1230199
+    ],
+    "initial_steps": 1282,
+    "followups": 1710,
+    "total_turns": 2992,
+    "observed_followup_route": {
+      "blocked": 815,
+      "bridge": 895
+    },
+    "followup_status": {
+      "429": 815,
+      "200": 895
+    },
+    "observed_faults": {
+      "visible": 78,
+      "late": 81,
+      "accepted": 92,
+      "quota": 84,
+      "exhausted": 85
+    }
+  },
+  "other_checks": {
+    "test_socket_capacity": 32,
+    "test_committed_exhaustion": 4,
+    "test_integer_partitions": 1,
+    "test_deadline_and_history_controls": 1,
+    "test_injection_reaches_imported_projection_and_restores_it": 1,
+    "test_unapproved_integer_partition_breaks_the_proof": 1,
+    "test_compiled_stream_conserves_turns": 2
+  },
+  "selector_followup": {
+    "scope": "Retrospective diagnostic probes of the missed select_account substitutions on the original tree",
+    "cases_per_substitution": 814,
+    "substitutions": 39,
+    "effects": {
+      "unchanged": 10,
+      "message": 8,
+      "admission_code_reset": 9,
+      "preference": 12
+    },
+    "same_inventory_with_stronger_checks": {
+      "survived": 40,
+      "detected": 125,
+      "exception": 20,
+      "unreached": 8
+    },
+    "additional_detections": {
+      "wrong_policy_denial": 2,
+      "wrong_probe": 6,
+      "stranded_by_strategy": 1
+    },
+    "extraction": {
+      "fallback_permission_classes": 24,
+      "old_and_new_selection_pairs": 51480,
+      "differences": 0,
+      "scope": "Deterministic selection, member state, refusal detail and reset deadline across nine strategies and two traffic classes"
+    },
+    "post_extraction_inventory": {
+      "seed": 1937180600060680711,
+      "freeze": "cdb3152be1629ce01e2c85797a8c7c25f2f56653d45de6a0e22fbb00b4124ef0",
+      "population": 193,
+      "suite": "full",
+      "counts": {
+        "survived": 40,
+        "detected": 125,
+        "exception": 20,
+        "unreached": 8
+      }
+    }
+  }
+}

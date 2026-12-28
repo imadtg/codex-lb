@@ -881,3 +881,9 @@ HTTP commitment and provider acceptance are independent too. A generic client ma
 ### Anonymous selection evidence
 
 An empty routing pool does not show which accounts the request excluded. Record the filter at the point it removes a scoped candidate. A restricted owner decision can still lead to a pooled deadline when the selector independently measures the authorized pool. Replay uses this second measurement and never enlarges the routing scope. See [the incident verifier](../../../docs/virtual-account.md#replaying-quota-incidents) for the evidence limits and legacy log behavior.
+
+### One logical account
+
+The [verification guide](../../../docs/virtual-account.md) distinguishes a provider refusing the same input in both arms from a proxy making an otherwise usable turn fail. A logical account has the authorized pool's available capacity and recovers at the earliest time any eligible member clears all its blocking windows. The control cannot grant access to another account's files or authorize duplicate work. Compare what reaches the user and inspect dispatches for repeated side effects even when both answers look correct.
+
+Measured history lengths, session reuse and request timing constrain the workload. They cannot identify missing provider events or reconstruct historical eligibility. Count cached selection decisions, fresh Python executions, delivered responses and live observations separately. Reproduction of known faults and an independently selected challenge set answer different questions.

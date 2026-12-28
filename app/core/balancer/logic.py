@@ -582,6 +582,21 @@ def _credential_eligible(state: AccountState, current: float) -> bool:
     )
 
 
+def _error_backoff_seconds(error_count: int) -> int:
+    """The fifth backoff interval and every later one reach the five-minute cap."""
+    over = error_count - ERROR_BACKOFF_THRESHOLD
+    if over < 0:
+        return 0
+    return 300 if over >= 4 else 30 * 2**over
+
+
+def _backoff_fallback_allowed(*, enabled: bool, candidate_count: int, blocked_peer: bool, hard_owner: bool) -> bool:
+    """A sole transient failure normally waits. A bound owner has no alternative."""
+    if not enabled or candidate_count <= 0:
+        return False
+    return candidate_count > 1 or blocked_peer or hard_owner
+
+
 def _prepare_routing_candidates(
     states: Iterable[AccountState],
     *,
@@ -629,8 +644,7 @@ def _prepare_routing_candidates(
         if state.usage_limit_state.blocks_account_use:
             usage_limit_blocked.append(state)
             continue
-        if state.error_count >= ERROR_BACKOFF_THRESHOLD:
-            backoff = min(300, 30 * (2 ** (state.error_count - ERROR_BACKOFF_THRESHOLD)))
+        if backoff := _error_backoff_seconds(state.error_count):
             if state.last_error_at and current - state.last_error_at < backoff:
                 in_error_backoff.append(state)
                 continue
@@ -853,26 +867,15 @@ def select_account(
             and state.account_id not in in_error_backoff_ids
             for state in all_states
         )
-        # Both clauses above answer one question -- "is this pool empty for a
-        # reason other than the backoff?" -- by inspecting the *other*
-        # accounts. A resolved hard continuity owner has none: the caller
-        # narrows the pool to that single account before selecting, so the
-        # question is unanswerable and both clauses are unreachable, and a
-        # transient backoff on the owner fails the turn outright. ``Local
-        # caps, retry exclusions, transient runtime health, and budget
-        # pressure never authorize hard-owner abandonment``
-        # (sticky-session-operations), and the overload-isolation window
-        # already honours that by dropping an account only while another
-        # candidate remains. ``hard_owner_pool`` extends the same rule here.
-        if allow_backoff_fallback and (
-            len(in_error_backoff) > 1
-            or (in_error_backoff and hard_blocked_exists)
-            or (in_error_backoff and hard_owner_pool)
+        if _backoff_fallback_allowed(
+            enabled=allow_backoff_fallback,
+            candidate_count=len(in_error_backoff),
+            blocked_peer=hard_blocked_exists,
+            hard_owner=hard_owner_pool,
         ):
 
             def _backoff_expires_at(s: AccountState) -> float:
-                backoff = min(300, 30 * (2 ** (s.error_count - ERROR_BACKOFF_THRESHOLD)))
-                return (s.last_error_at or 0.0) + backoff
+                return (s.last_error_at or 0.0) + _error_backoff_seconds(s.error_count)
 
             available.append(min(in_error_backoff, key=_backoff_expires_at))
             if traffic_class == TRAFFIC_CLASS_OPPORTUNISTIC:

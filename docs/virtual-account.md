@@ -206,3 +206,94 @@ Read the result in two steps.
 An exclusion marked `request` came from the caller's retry list. The verifier identifies a prior subscription refusal on the same account when it saw one. Otherwise the list alone does not establish why the caller added it. Local quarantine, account limits and other capacity filters have separate labels. A credential warning alone does not prove loss of access. The verifier accepts version 2 records but cannot recover old exclusion reasons or distinguish expired credentials from warnings retrospectively.
 
 Follow mode emits a verdict and any diagnostic labels per record. The summary counts each label at most once per turn, so label counts can overlap. It shows up to 20 suspect cases by input line. Exit 1 means a measured deadline mismatch or reselection of a refused account. Exit 2 means missing or inconclusive evidence, including possible unused capacity, in the absence of a confirmed violation. Exit 0 requires a verified deadline or completed handoff and no unresolved checks. HTTP observes the final application send. A WebSocket terminal can be observed before delivery. Neither proves what a client displayed.
+
+## Comparing a pool with one logical account
+
+For the same transferable request, compare a single eligible account with a pool that has to get past one or more definitive refusals. Both must deliver the same answer or the same intrinsic error. For an exhausted pool, configure the control with the earliest measured opening. The paired HTTP test checks the native and v1 routes, the dispatched history, distinct attempts, the final answer or error, and the reset timestamp. It uses synthetic provider replies, including input errors. It does not send actual audio or images to the provider. It exercises pre-commit delivery with a generous probe timeout. The stock client and lifecycle checks cover delivery after commitment.
+
+### Running the offline experiment
+
+Use Python 3.13 with the development dependencies and a C++20 compiler named `c++`. The compiler writes its executable to the temporary directory. Use an executable filesystem for that directory. Only the route tests need a database. Keep both database variables isolated even in scripts importing the application.
+
+```sh
+(
+  set -eu
+  state=$(mktemp -d)
+  export CODEX_LB_DATA_DIR="$state" CODEX_LB_ENCRYPTION_KEY_FILE="$state/key"
+  export CODEX_LB_DATABASE_URL="sqlite+aiosqlite:///$state/store.db"
+  export CODEX_LB_TEST_DATABASE_URL="$CODEX_LB_DATABASE_URL"
+  uv run --frozen python -m scripts.audit_equivalence --turns 73050000 --samples 4096 --report "$state/stress.json"
+  uv run --frozen python -m scripts.audit_equivalence --paced --seed 388611 --turns 460000000 --samples 4096 --report "$state/paced.json"
+  EQUIVALENCE_PAIRS=32 uv run --frozen pytest -q tests/integration/test_logical_account.py
+  echo "$state"
+)
+```
+
+The [event generator](../scripts/equivalence_events.cpp) samples [observed prefix and suffix lengths](evidence/continuity-shapes-2026-12-21.json) jointly. Widths are drawn independently from the pool histogram. The generator starts a new pool every 256 requests. Up to eight sessions compete for it. A new request to a busy slot settles its pending operation first. Late failures with an old account generation cannot overwrite a newer update in this simulation. An accepted failure never starts another attempt. These are workload assumptions. Use the lifecycle and route checks to verify the actual proxy.
+
+- Stress mode starts from a random mix of credentials, cooldowns and quota states. It injects refusals on one in twelve dispatches on average, updates a member on one in eight requests and advances a logical hour on one in 32 requests. Pending calls span one to seven arrivals.
+- Paced mode starts with usable accounts and injects refusals on one in 100 dispatches on average. It samples a [joint histogram](evidence/continuity-timing-2026-12-27.json) of consecutive request log gaps, latency and session reuse from December 22–27. The first two values are seconds rounded to the nearest power of two on a log scale with a one-second minimum for positive values. The third is the position among the eight most recent distinct conversations with session ID fallback. Eight means new, missing or evicted. The 3,026 normal requests exclude warmups. Recorded gaps approximate arrivals. Resampling removes long-range correlations and does not reconstruct original sessions. The frequency of synthetic refusals is a test parameter.
+- A primary or secondary quota lasts one or two logical ticks. Workload totals describe initial dispatches. A replacement lookup means capacity was available in that modeled state. It does not establish a completed handoff.
+
+The [driver](../scripts/audit_equivalence.py) materializes the Python round-robin selector for 11 states per member and pool widths one, two and four. It independently checks which accounts can serve and when the pool opens. Repeated visits reuse that table. The Python history check uses the measured lengths with synthetic content on a regular sample plus the first occurrence of each width, overlap, owner-change and refusal combination. Replay a history witness with `history_case(*witness["original"])`. Its reduced pair of lengths is a smaller reproducer when available. The separate graph checks every one-step transition from reachable two-member states with fresh rows. The model omits scheduler behavior, arbitrary Python hooks, persistence and the provider.
+
+For the failover function the only use of the integer candidate count is a comparison with zero. The checker inspects the source for that partition and exercises both classes with all declared failure types and boolean inputs. The argument assumes ordinary built-in values, the reviewed pure function and the declared input domain. This proves a small policy decision under those assumptions. It cannot prove that callers pass the right arguments.
+
+The reset comparison has a second finite check. The unit test restricts the source of `UsageRefusal.earliest` to comparisons of optional deadlines, tests whether a value is absent and checks both relative orders and ties. These cases cover plain integer deadlines of any magnitude because the method cannot inspect magnitude separately. This excludes the upstream parser and the code collecting evidence.
+
+To replay representative dimensions through ASGI, add `--route-shapes "$state/routes.json"` to a campaign, then run the following inside the same disposable environment.
+
+```sh
+EQUIVALENCE_ROUTE_SHAPES="$state/routes.json" uv run --frozen pytest -q tests/integration/test_logical_account.py
+```
+
+The pairs preserve sampled total length, pool width and whether the initial selection stopped. They use explicit pre-acceptance refusals with synthetic deadlines. They do not recreate the timeline, ownership history or the reason an original selection stopped. Pairing checks that the route can deliver a result consistent with its authorized synthetic pool. The separate session campaign changes credentials and capacity between related requests, including the next request after reset. Use the following commands to repeat its 120 coverage seeds and 300 consecutive seeds. The driver also runs fixed witnesses outside the generated sessions.
+
+```sh
+uv run --frozen python -m scripts.virtual_routes --cover --first 1228000 --output "$state/coverage.json"
+uv run --frozen python -m scripts.virtual_routes --first 1229900 --count 300 --output "$state/sessions.json"
+```
+
+### Measuring the checker
+
+The [challenge driver](../scripts/challenge_equivalence.py) substitutes one comparison or boolean operator at a time in memory. It selects sites by syntax independently of execution coverage. Always run it as a separate process with the same throwaway environment. Preserve the digest before drawing a random seed. Passing the count from the first invocation as `--count` runs the entire inventory.
+
+```sh
+uv run --frozen python -m scripts.challenge_equivalence > "$state/freeze"
+read -r digest population < "$state/freeze"
+seed=$(uv run --frozen python -c 'import secrets; print(secrets.randbits(63))')
+uv run --frozen python -m scripts.challenge_equivalence --freeze "$digest" --seed "$seed" --count 128 --report "$state/draw.json"
+uv run --frozen python -m scripts.challenge_equivalence --freeze "$digest" --seed "$seed" --count 128 --remaining --report "$state/rest.json"
+```
+
+The base suite covers basic selection, history and failover. The expanded suite adds expiry, policy, batch and context variation. The default full suite also crosses transient backoff with ownership, missing prefix evidence with history shape, and developer content with proof boundaries. It checks foreground and spare-capacity traffic separately and exercises recovery probes across supported routing strategies. Use `--suite base` or `--suite expanded` to narrow the checks. The scope excludes large parts of the proxy, client and storage layer.
+
+To repeat the post-extraction run, use the following command after freezing the inventory above. Check the digest against the measurements. The same seed and population size can select different operators after a refactor.
+
+```sh
+uv run --frozen python -m scripts.challenge_equivalence --freeze "$digest" --seed 1937180600060680711 --count "$population" --report "$state/full.json"
+```
+
+A detected change reached the replacement and produced an explicit contract violation after the clean controls passed. An exception, an unreached operator or a reached operator without a complaint gets no credit. A surviving mutation may be equivalent on these inputs. Treat all of these as research leads. Neither the fraction detected nor the virtual clock estimates production reliability.
+
+### December 28 experiment
+
+The [measurements](evidence/logical-account-2026-12-28.json) separate the historical rerun, new substitutions, workloads, route traffic and client controls. The 192 historical guard flips use the archived December 21 build and previously successful witnesses. They establish reproducibility. They influenced the harness and cannot measure generalization. The initial 193 operator substitutions use a separate inventory on the recorded production tree. Some can affect previously tested code.
+
+The original draw of 128 exposed an instrumentation bug. Replacing a module attribute missed a direct import. The corrected run replaced both references and was repeated with the same draw. The other 65 operators stayed out of the first round of development. A subsequent diagnostic sweep changed peer health, owner restrictions, arrival time relative to backoff expiry and the structure of the prefix and developer context. It found 20 more substitutions that changed the decision on at least one input. The full suite detected these after the expansion. That last comparison is retrospective.
+
+The stock late-refusal control uses one usable account. The stream carried the deadline, but the packaged client did not expose the resume action. The single-account control reproduces that failure. The paused Free accounts had expired before the provider preflight. Archived December 20 observations remain historical evidence only.
+
+### Selector follow-up
+
+We tested each of 39 missed selector substitutions against 814 cases on the original code. Nine changed admission or the refusal category. The stronger checks caught all nine when rerun against the same operators. Six affected recovery probes, two affected local policy denials and one stranded an ordinary selection. Twelve others changed only the preferred account, eight only changed diagnostics and ten showed no difference on these inputs. A preference can still affect later turns. This follow-up used known misses and cannot estimate detection on unseen faults.
+
+The selector now isolates the delay and permission to retry an account in transient backoff. The permission check observes only counts of zero, one or many waiting accounts and three flags. The contract checks all 24 combinations and guards the count comparisons in the source. A separate comparison against the earlier selector found identical winners, errors, deadlines and state changes across 51,480 inputs. This sampled comparison covers all nine strategies and both traffic classes. It makes no claim about concurrent updates.
+
+The old decision logs alone could verify three of 31 quota deadlines. Nearby usage snapshots corroborated all 31 across four distinct reset times. For each exhausted account we used its latest blocking deadline, then took the earliest across accounts. Snapshots up to five minutes old cannot establish exact eligibility at the instant of refusal.
+
+### Reading a clean run
+
+Use zero unexpected pooling differences as the acceptance rule. Count an intrinsic failure as shared only when the single-account control returns it too. A successful pooled response with missing history, an extra side effect or a different reset still fails. Keep unmatched outcomes in a separate queue. For the next blind trial, freeze the revision and checks before observing new incidents. Group correlated retries as one incident, establish what a single account could have done and count the first verdict before changing the checker. Report missing controls and false alarms separately. A small number of observed failures or a long quiet period cannot by itself establish 97% detection.
+
+Do not equate elapsed simulated time with equivalent production exposure. Timing was sampled from five days, including a long idle interval. Every campaign reuses a finite decision table and synthetic provider behavior. A quiet day can advance the clock by a day without testing a new branch. Distinct decisions, client-visible outcomes and previously unseen differences measure separate things.
