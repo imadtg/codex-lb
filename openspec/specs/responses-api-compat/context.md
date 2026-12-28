@@ -877,3 +877,7 @@ Plain developer messages now remain in input across turns. Preserve their order 
 The [verification contract](spec.md#requirement-verify-continuity-across-interrupted-lifecycles) distinguishes a committed storage write from a confirmed one. For example, a writer can lose the acknowledgement after SQLite has accepted a batch. A subsequent lease change cannot prove that the reader saw a complete turn. The verifier pauses at those boundaries and reads back over new connections.
 
 HTTP commitment and provider acceptance are independent too. A generic client may see a heartbeat ahead of a refusal, and a native stream may start with headers alone. Releasing the refusal on the observed event avoids inferring delivery from a sleep. The packaged server checks include a restart in an isolated home. These schedules cover selected barriers and graceful restarts. Power loss, device behavior and external provider reliability remain separate questions.
+
+### Anonymous selection evidence
+
+An empty routing pool does not show which accounts the request excluded. Record the filter at the point it removes a scoped candidate. A restricted owner decision can still lead to a pooled deadline when the selector independently measures the authorized pool. Replay uses this second measurement and never enlarges the routing scope. See [the incident verifier](../../../docs/virtual-account.md#replaying-quota-incidents) for the evidence limits and legacy log behavior.

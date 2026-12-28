@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.core.clock import REAL_CLOCK, Clock
 
 if TYPE_CHECKING:
     from app.core.balancer.logic import AccountState
@@ -20,7 +21,7 @@ logger = logging.getLogger("app.modules.proxy.continuity")
 _current: ContextVar[QuotaTrace | None] = ContextVar("quota_trace", default=None)
 MAX_ROWS = 128
 MAX_EVENTS = 136
-MARKER = "continuity_quota version=2 "
+MARKER = "continuity_quota version=3 "
 
 
 class Candidate(NamedTuple):
@@ -28,7 +29,47 @@ class Candidate(NamedTuple):
     status: str
     primary: int | None
     secondary: int | None
-    constrained: bool
+    constraint: str
+
+
+def _constraint(state: AccountState, now: float) -> str:
+    if state.blocks_routing or (
+        state.status.value == "reauth_required"
+        and state.access_token_expires_at is not None
+        and state.access_token_expires_at <= now
+    ):
+        return "credential"
+    if state.ignore_standard_quota or state.limit_scoped_usage:
+        return "scoped_usage"
+    if state.usage_limit_state.blocks_account_use:
+        return "account_limit"
+    if state.routing_policy != "normal":
+        return "policy"
+    if (state.cooldown_until or 0) > now:
+        return "cooldown"
+    if state.health_tier or state.error_count:
+        return "health"
+    return "none"
+
+
+# Never pass through provider strings, even when supplied in the code field.
+_ERROR_CODES = frozenset(
+    {
+        "previous_response_owner_unavailable",
+        "no_accounts",
+        "bridge_continuity_persistence_failed",
+        "upstream_unavailable",
+        "upstream_operation_status_unknown",
+        "payload_too_large",
+        "stream_incomplete",
+        "audio_too_large",
+        "account_stream_cap",
+        "continuity_owner_policy_conflict",
+        "invalid_request_error",
+        "server_is_overloaded",
+        "previous_response_not_found",
+    }
+)
 
 
 def _window(used: float | None, reset: int | None, now: float) -> int | None:
@@ -46,9 +87,11 @@ def _deadline(value: object) -> int | None:
 @dataclass(slots=True)
 class QuotaTrace:
     surface: str
+    clock: Clock = field(default_factory=lambda: REAL_CLOCK, kw_only=True, repr=False)
     _members: dict[str, int] = field(default_factory=dict, repr=False)
     _events: list[tuple[object, ...]] = field(default_factory=list)
     _rows: int = 0
+    _failure: str | None = None
     _partial: bool = False
     _closed: bool = False
     _terminal: tuple[str, int | None] | None = None
@@ -70,7 +113,16 @@ class QuotaTrace:
         else:
             self._partial = True
 
-    def pool(self, states: Sequence[AccountState], *, restricted: bool, now: float) -> None:
+    def exclude(
+        self, account_id: str, *, reason: Literal["request", "quarantine", "capacity_filter", "account_limit"]
+    ) -> None:
+        if reason not in ("request", "quarantine", "capacity_filter", "account_limit"):
+            self._partial = True
+            return
+        if not self._closed:
+            self._append("exclude", self._member(account_id), reason)
+
+    def pool(self, states: Sequence[AccountState], *, restricted: bool, now: float, proof: bool = False) -> None:
         if self._closed:
             return
         if self._rows + len(states) > MAX_ROWS:
@@ -78,28 +130,24 @@ class QuotaTrace:
             return
         rows = []
         for state in states:
-            constrained = bool(
-                state.blocks_routing
-                or state.ignore_standard_quota
-                or state.limit_scoped_usage
-                or state.priority_used_percent is not None
-                or state.priority_secondary_used_percent is not None
-                or state.health_tier
-                or state.error_count
-                or (state.cooldown_until or 0) > now
-                or state.routing_policy != "normal"
-            )
+            # Use measured subscription usage, before any runtime pressure adjustment.
+            primary = state.priority_used_percent
+            secondary = state.priority_secondary_used_percent
             rows.append(
                 Candidate(
                     self._member(state.account_id),
                     state.status.value,
-                    _window(state.used_percent, state.primary_reset_at, now),
-                    _window(state.secondary_used_percent, state.secondary_reset_at, now),
-                    constrained,
+                    _window(primary if primary is not None else state.used_percent, state.primary_reset_at, now),
+                    _window(
+                        secondary if secondary is not None else state.secondary_used_percent,
+                        state.secondary_reset_at,
+                        now,
+                    ),
+                    _constraint(state, now),
                 )
             )
         self._rows += len(rows)
-        self._append("pool", restricted, rows)
+        self._append("proof" if proof else "pool", restricted, rows)
 
     def choice(self, account_id: str | None, resets_at: int | None = None) -> None:
         if not self._closed:
@@ -115,6 +163,7 @@ class QuotaTrace:
         nested = payload.get("response", payload)
         if not isinstance(nested, dict):
             return
+        self._failure = None
         error = nested.get("error")
         if isinstance(error, dict) and (
             error.get("code") == "usage_limit_reached" or error.get("type") == "usage_limit_reached"
@@ -124,17 +173,22 @@ class QuotaTrace:
             self._terminal = ("completed", None)
         else:
             self._terminal = ("other", None)
+            code = error.get("code") if isinstance(error, dict) else None
+            self._failure = code if isinstance(code, str) and code in _ERROR_CODES else "unclassified"
 
     def finish(self, *, delivered: bool = True) -> None:
         if self._closed:
             return
         try:
-            if not self._events or (self._terminal == ("completed", None) and len(self._events) <= 2):
+            if not self._events or (
+                self._terminal == ("completed", None) and sum(e[0] != "exclude" for e in self._events) <= 2
+            ):
                 return
             record = dict(
                 surface=self.surface,
-                at=int(time.time()),
+                at=int(self.clock.time()),
                 partial=self._partial,
+                failure=self._failure if delivered else None,
                 events=self._events,
                 terminal=self._terminal if delivered else None,
             )
@@ -159,11 +213,28 @@ def bind(trace: QuotaTrace | None) -> Generator[None]:
         _current.reset(token)
 
 
-def capture_pool(states: Sequence[AccountState], *, restricted: bool, now: float) -> None:
+def capture_pool(
+    states: Sequence[AccountState],
+    *,
+    restricted: bool,
+    now: float,
+    before_caps: Sequence[AccountState] = (),
+    proof: bool = False,
+) -> None:
     trace = current()
     if trace is not None:
         try:
-            trace.pool(states, restricted=restricted, now=now)
+            if len(before_caps) > len(states):
+                retained = {s.account_id for s in states}
+                for candidate in before_caps:
+                    if candidate.account_id not in retained:
+                        trace.exclude(
+                            candidate.account_id,
+                            reason="account_limit"
+                            if candidate.usage_limit_state.blocks_account_use
+                            else "capacity_filter",
+                        )
+            trace.pool(states, restricted=restricted, now=now, proof=proof)
         except (ValueError, TypeError, AttributeError, ArithmeticError):
             trace.suppress()
 

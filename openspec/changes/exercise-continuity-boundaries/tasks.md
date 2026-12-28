@@ -23,3 +23,9 @@
 - [x] 4.1 Check retained answers and turn-specific failures, deadlines and resume actions.
 - [x] 4.2 Report client outcomes first and retain independent safety gates.
 - [x] 4.3 Repeat the packaged pool experiment with negative controls and document limitations.
+
+## 5. Field evidence
+- [x] 5.1 Preserve upstream admission and rehearse the migration. Compare four pending proposals in isolation.
+- [x] 5.2 Explain preselection exclusions, terminal classes and candidate constraints without leaking content or identifiers.
+- [x] 5.3 Separate non-quota evidence and independently check scoped pool deadlines with versioned replay.
+- [x] 5.4 Exercise simultaneous exclusions, metadata and size boundaries and verify historical and generated evidence.

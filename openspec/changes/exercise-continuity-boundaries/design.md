@@ -19,3 +19,7 @@ Use request-local ordinal account labels, no cross-turn key, and a single bounde
 ## Client outcome
 
 Read the disposable T3 projection in run order. Require one complete expected answer per successful run, including after a scheduled continuation. Bind the sole quota error to the refused turn. Compare the persisted deadline to the independent pool opening, allowing only the next minute for the stock text fallback. Check action dispatch using the source component with simulated views. Record the outcome before checking transport and safety so a silent safety failure can still fail the run independently. Challenge this boundary with repeated synthetic message identity and a changed reset after proxy delivery.
+
+## Observing exclusions
+
+Keep the account ordinal local to a turn. Record only bounded, fixed reason labels at the filter boundary. Distinguish caller exclusions, local quarantine, credential state, policy and transient capacity. Record authorized quota observations separately when owner selection reduces the visible pool. Never infer a spare from a healthy usage measurement alone. Treat v2 restrictions and unknown windows conservatively. Report ordinary completion and non-quota errors separately from independently verified or unresolved quota outcomes. Compare both versions against saved aggregate workload shapes.

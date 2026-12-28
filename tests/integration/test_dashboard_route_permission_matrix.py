@@ -77,6 +77,9 @@ EXPECTED_REQUIREMENTS: dict[tuple[str, str], PermissionRequirement] = {
     ("POST", "/api/firewall/ips"): PermissionRequirement(Permission.SECURITY_WRITE),
     ("DELETE", "/api/firewall/ips/{ip_address}"): PermissionRequirement(Permission.SECURITY_WRITE),
     ("POST", "/api/settings/upstream-proxy/endpoints"): PermissionRequirement(Permission.SECURITY_WRITE),
+    ("GET", "/api/settings/upstream-proxy/nordvpn/catalog"): PermissionRequirement(Permission.OPS_WRITE),
+    ("GET", "/api/settings/upstream-proxy/nordvpn/detection"): PermissionRequirement(Permission.OPS_WRITE),
+    ("POST", "/api/settings/upstream-proxy/nordvpn/import"): PermissionRequirement(Permission.SECURITY_WRITE),
     # Guest-restricted reads (PR-0a-2): inventories and topology are not guest-safe.
     ("GET", "/api/api-keys"): PermissionRequirement(Permission.API_KEYS_READ),
     ("GET", "/api/api-keys/"): PermissionRequirement(Permission.API_KEYS_READ),
@@ -103,6 +106,7 @@ EXPECTED_REQUIREMENTS: dict[tuple[str, str], PermissionRequirement] = {
     ("PUT", "/api/accounts/{account_id}/alias"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("PUT", "/api/accounts/{account_id}/limit-warmup"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("PUT", "/api/accounts/{account_id}/routing-policy"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
+    ("PUT", "/api/accounts/{account_id}/usage-limit"): PermissionRequirement(Permission.ACCOUNTS_WRITE),
     ("POST", "/api/accounts/{account_id}/usage-reset-credits/consume"): PermissionRequirement(
         Permission.ACCOUNTS_WRITE
     ),
@@ -149,6 +153,7 @@ STEP_UP_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/firewall/ips"),
         ("DELETE", "/api/firewall/ips/{ip_address}"),
         ("POST", "/api/settings/upstream-proxy/endpoints"),
+        ("POST", "/api/settings/upstream-proxy/nordvpn/import"),
         ("POST", "/api/dashboard-users"),
         ("PATCH", "/api/dashboard-users/{user_id}"),
         ("DELETE", "/api/dashboard-users/{user_id}"),

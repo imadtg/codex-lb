@@ -18,7 +18,9 @@ pytestmark = pytest.mark.unit
 USER = {"role": "user", "content": "Continue"}
 CALL = {"type": "function_call", "id": "fc_1", "call_id": "one", "name": "lookup", "arguments": "{}"}
 OUTPUT = {"type": "function_call_output", "call_id": "one", "output": "result"}
-MANIFEST = {"one": durable_tool_call_identity(CALL)}
+CALL_IDENTITY = durable_tool_call_identity(CALL)
+assert CALL_IDENTITY is not None
+MANIFEST = {"one": CALL_IDENTITY}
 TEXT = {"type": "input_text", "text": "Findings"}
 OPAQUE = {"type": "encrypted_content", "encrypted_content": "ciphertext"}
 AGENT = {"type": "agent_message", "author": "worker", "recipient": "parent", "content": [TEXT, OPAQUE]}
@@ -31,7 +33,7 @@ METADATA = "internal_chat_message_metadata_passthrough"
 def test_native_lite_summary_preserves_local_tools_and_bookkeeping():
     fixture = Path(__file__).parents[1] / "fixtures/codex_bodies/gpt56_lite_bundle.json"
     payload = json.loads(fixture.read_text())
-    expected = [{k: v for k, v in item.items() if k != "id"} for item in payload["input"]]
+    expected: list[Any] = [{k: v for k, v in item.items() if k != "id"} for item in payload["input"]]
     assert project_codex_unanchored_input(payload) == expected
     assert "id" in payload["input"][0]
     assert not responses_payload_is_account_neutral_fresh_replay({**payload, "input": expected})
@@ -40,7 +42,7 @@ def test_native_lite_summary_preserves_local_tools_and_bookkeeping():
 @pytest.mark.parametrize("delivery", [AGENT, {**AGENT, "content": [TEXT, TEXT]}])
 def test_native_context_recovery_retains_all_parts_in_order(delivery):
     developer = {"role": "developer", "content": [TEXT], METADATA: {"turn_id": "t", "content_item_kinds": ["text"]}}
-    items = [USER, developer, COMPACTION, REASONING, COMMENT, CALL, OUTPUT, delivery, USER]
+    items: list[Any] = [USER, developer, COMPACTION, REASONING, COMMENT, CALL, OUTPUT, delivery, USER]
     projected = project_codex_replay_input({"input": items}, stored_count=3, pending_tool_calls=MANIFEST)
     assert projected == [{k: v for k, v in item.items() if k != "id"} for item in items]
     assert not responses_payload_is_account_neutral_fresh_replay({"input": projected})
@@ -62,15 +64,15 @@ def test_native_context_recovery_retains_all_parts_in_order(delivery):
     ],
 )
 def test_native_projection_refuses_incomplete_or_opaque_batches(suffix):
-    payload = {"input": [USER, REASONING, *suffix, USER]}
+    payload: dict[str, Any] = {"input": [USER, REASONING, *suffix, USER]}
     assert project_codex_replay_input(payload, stored_count=1, pending_tool_calls=MANIFEST) is None
 
 
 def test_prefix_call_requires_identity_and_raw_result_without_id():
-    items = [USER, CALL, OUTPUT, AGENT]
+    items: list[Any] = [USER, CALL, OUTPUT, AGENT]
     assert project_codex_replay_input({"input": items}, stored_count=2, pending_tool_calls=MANIFEST)
     for item_id in ("out", 1, None):
-        payload = {"input": [USER, CALL, {**OUTPUT, "id": item_id}, AGENT]}
+        payload: dict[str, Any] = {"input": [USER, CALL, {**OUTPUT, "id": item_id}, AGENT]}
         assert project_codex_replay_input(payload, stored_count=2, pending_tool_calls=MANIFEST) is None
 
 
@@ -112,7 +114,7 @@ def test_native_runtime_update_requires_complete_repeated_manifest():
         METADATA: {"turn_id": "t", "content_item_kinds": ["exec.command_sessions"]},
     }
     result = {**OUTPUT, "id": "out_1"}
-    items = [USER, CALL, result, context, USER]
+    items: list[Any] = [USER, CALL, result, context, USER]
     assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls=MANIFEST) == [
         USER,
         {k: v for k, v in CALL.items() if k != "id"},
@@ -128,10 +130,8 @@ def test_native_runtime_update_requires_complete_repeated_manifest():
         [CALL, result, {**context, "content": [{"type": "input_image", "image_url": "https://example.org/image"}]}],
         [CALL, result, {**context, METADATA: {"turn_id": "t", "content_item_kinds": [None]}}],
     ):
-        assert (
-            project_codex_replay_input({"input": [USER, *suffix, USER]}, stored_count=1, pending_tool_calls=MANIFEST)
-            is None
-        )
+        items = [USER, *suffix, USER]
+        assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls=MANIFEST) is None
 
 
 SEARCH = {
@@ -178,7 +178,7 @@ def test_native_search_rejects_invalid_web_actions(action):
 
 
 def test_native_search_requires_a_separate_answer():
-    items = [USER, {**SEARCH, "id": "ts_1"}, FOUND, WEB, ANSWER, USER]
+    items: list[Any] = [USER, {**SEARCH, "id": "ts_1"}, FOUND, WEB, ANSWER, USER]
     assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) == [
         USER,
         SEARCH,
@@ -207,7 +207,8 @@ def test_native_search_requires_a_separate_answer():
     ],
 )
 def test_native_search_refuses_unverified_state(records):
-    assert project_codex_unanchored_input({"input": [USER, *records, ANSWER, USER]}) is None
+    items: list[Any] = [USER, *records, ANSWER, USER]
+    assert project_codex_unanchored_input({"input": items}) is None
 
 
 @pytest.mark.parametrize(
@@ -229,7 +230,7 @@ def test_resume_context_cannot_supply_missing_proof(invalid):
     update = {"type": "message", "role": "developer", "id": "msg_update", "content": [TEXT]}
     answer = {**COMMENT, "phase": "final_answer"}
     search = {"type": "web_search", "external_web_access": True}
-    items = [USER, answer, update, USER]
+    items: list[Any] = [USER, answer, update, USER]
     payload: dict[str, Any] = {"input": items, "tools": [search]}
     assert project_codex_replay_input(payload, stored_count=1, pending_tool_calls={}) is not None
     if invalid == "commentary":

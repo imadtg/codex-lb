@@ -21,3 +21,5 @@ Include bridge recovery, durable history, retry exhaustion and ownership. Use ob
 Record bounded per-turn routing evidence and compare measured quota outcomes offline. Revisit uncovered faults on the frozen baseline.
 
 Make the packaged client's retained answers and recovery actions the primary offline verdict. Keep independent checks for faults a successful answer can conceal.
+
+Explain empty selections, scoped exhaustion and non-quota outcomes in the offline verifier. Exercise concurrent exclusions, client wire metadata and payload pressure on the merged build.

@@ -4,22 +4,31 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 
-from app.core.clients.proxy import UpstreamProxyRouteTrace
+from app.core.clients.proxy import UpstreamProxyRouteTrace, _build_upstream_headers
 from app.core.openai.models import ResponseUsage
 from app.core.upstream_proxy import ResolvedProxyEndpoint, ResolvedUpstreamRoute, UpstreamProxyRouteError
+from app.core.usage.types import UsageWindowRow
 from app.core.utils.time import utcnow
 from app.db.models import Account, AccountLimitWarmup, AccountStatus, DashboardSettings, UsageHistory
 from app.modules.limit_warmup import service as limit_warmup_service
 from app.modules.limit_warmup.service import LimitWarmupSendResult, LimitWarmupService, StreamingLimitWarmupSender
+from app.modules.usage.repository import AccountUsageLimitSnapshot
 
 pytestmark = pytest.mark.unit
 
 
 def _account(
-    account_id: str = "acc_1", *, enabled: bool = True, status: AccountStatus = AccountStatus.ACTIVE
+    account_id: str = "acc_1",
+    *,
+    enabled: bool = True,
+    status: AccountStatus = AccountStatus.ACTIVE,
+    usage_limit_enabled: bool = False,
+    usage_limit_percent: float | None = None,
 ) -> Account:
     return Account(
         id=account_id,
@@ -33,6 +42,8 @@ def _account(
         status=status,
         deactivation_reason=None,
         limit_warmup_enabled=enabled,
+        usage_limit_enabled=usage_limit_enabled,
+        usage_limit_percent=usage_limit_percent,
     )
 
 
@@ -46,9 +57,8 @@ def _usage(
 ) -> UsageHistory:
     window_minutes = {"primary": 300, "secondary": 10_080, "monthly": 43_200}[window]
     if recorded_at is None:
-        recorded_at = datetime.fromtimestamp(
-            reset_at - window_minutes * 60,
-            tz=timezone.utc,
+        recorded_at = (
+            datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=reset_at - window_minutes * 60)
         ).replace(tzinfo=None)
     return UsageHistory(
         account_id=account_id,
@@ -75,6 +85,13 @@ def _settings(**overrides: object) -> DashboardSettings:
     }
     values.update(overrides)
     return DashboardSettings(**values)
+
+
+async def _run_after_usage_refresh(service: LimitWarmupService, **kwargs: Any) -> None:
+    # Planning tests without a usage policy have no long-window policy observations.
+    kwargs.setdefault("usage_limit_secondary", {})
+    kwargs.setdefault("usage_limit_monthly", {})
+    await service.run_after_usage_refresh(**kwargs)
 
 
 class FakeWarmupRepo:
@@ -283,7 +300,7 @@ async def test_fake_request_logs_repo_accepts_request_log_metadata_fields() -> N
         latency_ms=3,
         status="success",
         error_code=None,
-        useragent="codex-lb-limit-warmup",
+        useragent="codex_cli_rs/0.179.0",
         useragent_group="internal",
         client_ip="203.0.113.9",
     )
@@ -313,7 +330,7 @@ async def test_fake_request_logs_repo_accepts_request_log_metadata_fields() -> N
             "session_id": None,
             "plan_type": None,
             "source": None,
-            "useragent": "codex-lb-limit-warmup",
+            "useragent": "codex_cli_rs/0.179.0",
             "useragent_group": "internal",
             "client_ip": "203.0.113.9",
             "failure_phase": None,
@@ -335,11 +352,13 @@ async def test_fake_request_logs_repo_accepts_request_log_metadata_fields() -> N
 class FakeSender:
     def __init__(self, *, success: bool = True, error_code: str | None = None) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.prompts: list[str] = []
         self.success = success
         self.error_code = error_code
 
     async def send(self, account: Account, *, model: str, prompt: str) -> LimitWarmupSendResult:
         self.calls.append((account.id, model))
+        self.prompts.append(prompt)
         return LimitWarmupSendResult(
             request_id=f"warmup-{len(self.calls)}",
             success=self.success,
@@ -430,6 +449,30 @@ class _WarmupAccountsRepoContext:
         return False
 
 
+def _install_usage_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    account: Account,
+    *,
+    snapshot: AccountUsageLimitSnapshot | None = None,
+) -> SimpleNamespace:
+    usage_repo = SimpleNamespace(
+        account_usage_limit_snapshot=AsyncMock(
+            return_value=snapshot
+            or AccountUsageLimitSnapshot(
+                status=account.status,
+                enabled=bool(account.usage_limit_enabled),
+                limit_percent=account.usage_limit_percent,
+                plan_type=account.plan_type,
+                primary=None,
+                secondary=None,
+                monthly=None,
+            )
+        )
+    )
+    monkeypatch.setattr(limit_warmup_service, "UsageRepository", lambda _session: usage_repo)
+    return usage_repo
+
+
 @pytest.mark.asyncio
 async def test_streaming_limit_warmup_sender_passes_resolved_route(monkeypatch: pytest.MonkeyPatch) -> None:
     account = _account()
@@ -439,7 +482,7 @@ async def test_streaming_limit_warmup_sender_passes_resolved_route(monkeypatch: 
         endpoint=ResolvedProxyEndpoint("ep_1", "http", "proxy.test", 8080),
     )
     calls: dict[str, Any] = {}
-    sender = StreamingLimitWarmupSender(cast(Any, _WarmupAccountsRepo()))
+    sender = StreamingLimitWarmupSender(cast(Any, _WarmupAccountsRepo(account=account)))
 
     async def ensure_fresh(target: Account) -> Account:
         return target
@@ -448,7 +491,8 @@ async def test_streaming_limit_warmup_sender_passes_resolved_route(monkeypatch: 
         calls["resolve_kwargs"] = kwargs
         return route
 
-    async def stream(*args: object, **kwargs: object):
+    async def stream(_payload: object, headers: dict[str, str], *_args: object, **kwargs: object):
+        calls["headers"] = headers
         calls["stream_kwargs"] = kwargs
         yield 'data: {"type":"response.completed","response":{"id":"resp_1"}}\n\n'
 
@@ -456,6 +500,7 @@ async def test_streaming_limit_warmup_sender_passes_resolved_route(monkeypatch: 
     monkeypatch.setattr(sender._encryptor, "decrypt", lambda value: "access")
     monkeypatch.setattr(limit_warmup_service, "resolve_upstream_route", resolve_route)
     monkeypatch.setattr(limit_warmup_service, "stream_responses", stream)
+    _install_usage_snapshot(monkeypatch, account)
 
     result = await sender.send(account, model="gpt-5.2", prompt="Say OK.")
 
@@ -464,6 +509,20 @@ async def test_streaming_limit_warmup_sender_passes_resolved_route(monkeypatch: 
     assert calls["resolve_kwargs"]["operation"] == "limit_warmup"
     assert calls["stream_kwargs"]["route"] is route
     assert calls["stream_kwargs"]["route_trace"].endpoint_id is None
+    assert UUID(result.request_id).version == 4
+    assert calls["headers"] == {"x-request-id": result.request_id}
+
+
+def test_warmup_inbound_shape_gets_canonical_codex_fingerprint() -> None:
+    headers = _build_upstream_headers(
+        {"x-request-id": "11111111-1111-4111-8111-111111111111"},
+        "access",
+        None,
+    )
+
+    assert headers["User-Agent"].startswith("codex_cli_rs/")
+    assert headers["originator"] == "codex_cli_rs"
+    assert "x-codex-lb-limit-warmup" not in {key.lower() for key in headers}
 
 
 @pytest.mark.asyncio
@@ -531,6 +590,55 @@ async def test_streaming_limit_warmup_sender_rechecks_account_after_auth(
 
 
 @pytest.mark.asyncio
+async def test_streaming_limit_warmup_sender_rechecks_usage_limit_before_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = utcnow()
+    reset_at = int(now.replace(tzinfo=timezone.utc).timestamp()) + 3600
+    # The loaded row has no policy; only the fresh snapshot reaches the limit.
+    account = _account()
+    repo = _WarmupAccountsRepo(account=account)
+    sender = StreamingLimitWarmupSender(cast(Any, repo))
+
+    async def ensure_fresh(target: Account) -> Account:
+        return target
+
+    async def resolve_route(_account: Account) -> None:
+        return None
+
+    async def stream(*_args: object, **_kwargs: object):
+        raise AssertionError("stream_responses must not run for a usage-limited account")
+        yield ""
+
+    monkeypatch.setattr(sender._auth_manager, "ensure_fresh", ensure_fresh)
+    monkeypatch.setattr(sender, "_resolve_upstream_route", resolve_route)
+    usage_repo = _install_usage_snapshot(
+        monkeypatch,
+        account,
+        snapshot=AccountUsageLimitSnapshot(
+            status=AccountStatus.ACTIVE,
+            enabled=True,
+            limit_percent=50.0,
+            plan_type="plus",
+            primary=UsageWindowRow(
+                account_id=account.id, used_percent=10.0, reset_at=reset_at, window_minutes=300, recorded_at=now
+            ),
+            secondary=UsageWindowRow(
+                account_id=account.id, used_percent=75.0, reset_at=reset_at, window_minutes=10_080, recorded_at=now
+            ),
+            monthly=None,
+        ),
+    )
+    monkeypatch.setattr(limit_warmup_service, "stream_responses", stream)
+
+    result = await sender.send(account, model="gpt-5.2", prompt="Say OK.")
+
+    assert result.error_code == "account_usage_limit_reached"
+    assert repo.fresh_reads == 3
+    usage_repo.account_usage_limit_snapshot.assert_awaited_once_with(account.id)
+
+
+@pytest.mark.asyncio
 async def test_streaming_limit_warmup_sender_resolves_route_with_owned_repo_factory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -546,7 +654,7 @@ async def test_streaming_limit_warmup_sender_resolves_route_with_owned_repo_fact
 
     def repo_factory() -> _WarmupAccountsRepoContext:
         calls["factory"] += 1
-        return _WarmupAccountsRepoContext(_WarmupAccountsRepo(owned_session))
+        return _WarmupAccountsRepoContext(_WarmupAccountsRepo(owned_session, account=account))
 
     sender = StreamingLimitWarmupSender(
         cast(Any, _WarmupAccountsRepo(primary_session)),
@@ -567,11 +675,12 @@ async def test_streaming_limit_warmup_sender_resolves_route_with_owned_repo_fact
     monkeypatch.setattr(sender._encryptor, "decrypt", lambda value: "access")
     monkeypatch.setattr(limit_warmup_service, "resolve_upstream_route", resolve_route)
     monkeypatch.setattr(limit_warmup_service, "stream_responses", stream)
+    _install_usage_snapshot(monkeypatch, account)
 
     result = await sender.send(account, model="gpt-5.2", prompt="Say OK.")
 
     assert result.success is True
-    assert calls["factory"] == 1
+    assert calls["factory"] == 2
     assert calls["route_session"] is owned_session
     assert calls["route_session"] is not primary_session
 
@@ -586,7 +695,7 @@ async def test_streaming_limit_warmup_sender_returns_route_metadata(
         pool_id="pool_1",
         endpoint=ResolvedProxyEndpoint("ep_1", "http", "proxy.test", 8080),
     )
-    sender = StreamingLimitWarmupSender(cast(Any, _WarmupAccountsRepo()))
+    sender = StreamingLimitWarmupSender(cast(Any, _WarmupAccountsRepo(account=account)))
 
     async def ensure_fresh(target: Account) -> Account:
         return target
@@ -603,6 +712,7 @@ async def test_streaming_limit_warmup_sender_returns_route_metadata(
     monkeypatch.setattr(sender._encryptor, "decrypt", lambda value: "access")
     monkeypatch.setattr(limit_warmup_service, "resolve_upstream_route", resolve_route)
     monkeypatch.setattr(limit_warmup_service, "stream_responses", stream)
+    _install_usage_snapshot(monkeypatch, account)
 
     result = await sender.send(account, model="gpt-5.2", prompt="Say OK.")
 
@@ -643,6 +753,63 @@ async def test_streaming_limit_warmup_sender_fails_closed_when_route_unavailable
     assert result.upstream_proxy_fail_closed_reason == "default_pool_unconfigured"
 
 
+@pytest.mark.parametrize(
+    ("configured", "choices", "expected"),
+    [
+        ("Say OK.", (), "Say OK."),
+        # Legacy literal prompts stay verbatim, including separators, line breaks, and leading whitespace.
+        ("Say OK.|Reply OK.", (), "Say OK.|Reply OK."),
+        ("Say OK.\nReply OK.", (), "Say OK.\nReply OK."),
+        ("  choices:Say OK.|Reply OK.", (), "  choices:Say OK.|Reply OK."),
+        ("choices:Say OK.", ("Say OK.",), "Say OK."),
+        ("choices:  Say OK.  ", ("Say OK.",), "Say OK."),
+        ("choices:Say OK.|Reply OK.| Respond OK. ", ("Say OK.", "Reply OK.", "Respond OK."), "Respond OK."),
+        ("choices:Say OK.\nReply OK.\n\n", ("Say OK.", "Reply OK."), "Reply OK."),
+        ("choices: | \n ", ("Say OK.",), "Say OK."),
+        ("choices:", ("Say OK.",), "Say OK."),
+    ],
+)
+def test_select_warmup_prompt_parses_and_chooses(
+    configured: str,
+    choices: tuple[str, ...],
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    drawn: list[list[str]] = []
+
+    def choose(options: list[str]) -> str:
+        drawn.append(options)
+        return options[-1]
+
+    monkeypatch.setattr(limit_warmup_service.random, "choice", choose)
+
+    assert limit_warmup_service._select_warmup_prompt(configured) == expected
+    assert drawn == ([list(choices)] if len(choices) > 1 else [])
+    if not choices:
+        assert limit_warmup_service._select_warmup_prompt(configured) == configured
+
+
+@pytest.mark.asyncio
+async def test_reset_confirmed_warmup_uses_configured_prompt_choice(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = FakeWarmupRepo()
+    sender = FakeSender()
+    service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
+    account = _account()
+    monkeypatch.setattr(limit_warmup_service.random, "choice", lambda options: options[-1])
+
+    await _run_after_usage_refresh(
+        service,
+        accounts=[account],
+        settings=_settings(limit_warmup_prompt="choices:Say OK.|Reply OK."),
+        before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
+        before_secondary={},
+        after_primary={account.id: _usage(account.id, used_percent=0, reset_at=2000)},
+        after_secondary={},
+    )
+
+    assert sender.prompts == ["Reply OK."]
+
+
 @pytest.mark.asyncio
 async def test_reset_confirmed_candidate_sends_one_warmup() -> None:
     repo = FakeWarmupRepo()
@@ -651,7 +818,8 @@ async def test_reset_confirmed_candidate_sends_one_warmup() -> None:
     service = LimitWarmupService(repo, logs, sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -659,7 +827,8 @@ async def test_reset_confirmed_candidate_sends_one_warmup() -> None:
         after_primary={account.id: _usage(account.id, used_percent=0, reset_at=2000)},
         after_secondary={},
     )
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -676,6 +845,54 @@ async def test_reset_confirmed_candidate_sends_one_warmup() -> None:
 
 
 @pytest.mark.asyncio
+async def test_usage_limit_blocks_reset_confirmed_warmup_planning() -> None:
+    repo = FakeWarmupRepo()
+    sender = FakeSender()
+    service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
+    now = utcnow()
+    now_epoch = int(now.replace(tzinfo=timezone.utc).timestamp())
+    previous_reset_at = now_epoch - 60
+    current_reset_at = now_epoch + 300 * 60
+    account = _account(usage_limit_enabled=True, usage_limit_percent=50.0)
+    secondary_row = _usage(
+        account.id,
+        used_percent=75.0,
+        reset_at=now_epoch + 7 * 24 * 3600,
+        window="secondary",
+        recorded_at=now,
+    )
+
+    await _run_after_usage_refresh(
+        service,
+        accounts=[account],
+        settings=_settings(),
+        before_primary={
+            account.id: _usage(
+                account.id,
+                used_percent=100.0,
+                reset_at=previous_reset_at,
+                recorded_at=now - timedelta(seconds=120),
+            )
+        },
+        before_secondary={},
+        after_primary={
+            account.id: _usage(
+                account.id,
+                used_percent=0.0,
+                reset_at=current_reset_at,
+                recorded_at=now,
+            )
+        },
+        after_secondary={account.id: secondary_row},
+        usage_limit_secondary={account.id: secondary_row},
+        usage_limit_monthly={},
+    )
+
+    assert sender.calls == []
+    assert repo.rows == []
+
+
+@pytest.mark.asyncio
 async def test_reset_warms_after_pre_reset_99_percent_usage() -> None:
     repo = FakeWarmupRepo()
     logs = FakeRequestLogsRepo()
@@ -683,7 +900,8 @@ async def test_reset_warms_after_pre_reset_99_percent_usage() -> None:
     service = LimitWarmupService(repo, logs, sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_exhausted_threshold_percent=99.0),
         before_primary={account.id: _usage(account.id, used_percent=99.0, reset_at=1000)},
@@ -704,7 +922,8 @@ async def test_zero_threshold_warms_regardless_of_pre_reset_usage() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_exhausted_threshold_percent=0.0),
         before_primary={account.id: _usage(account.id, used_percent=15.0, reset_at=1000)},
@@ -863,7 +1082,8 @@ async def test_early_reset_reanchor_uses_sampling_interval() -> None:
     before_recorded_at = datetime.fromtimestamp(900, tz=timezone.utc).replace(tzinfo=None)
     observed_at = datetime.fromtimestamp(1201, tz=timezone.utc).replace(tzinfo=None)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={
@@ -923,7 +1143,8 @@ async def test_full_window_reset_warms_when_usage_was_already_zero() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=1000)},
@@ -943,7 +1164,8 @@ async def test_sliding_reset_at_without_quota_recovery_does_not_warm() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=1000)},
@@ -964,7 +1186,8 @@ async def test_future_full_window_slide_without_quota_recovery_does_not_warm() -
     account = _account()
     observed_at = datetime.fromtimestamp(0, tz=timezone.utc).replace(tzinfo=None)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=1000)},
@@ -993,7 +1216,8 @@ async def test_stale_past_boundary_update_without_quota_recovery_does_not_warm()
     before_recorded_at = datetime.fromtimestamp(2000, tz=timezone.utc).replace(tzinfo=None)
     observed_at = datetime.fromtimestamp(2100, tz=timezone.utc).replace(tzinfo=None)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={
@@ -1047,7 +1271,8 @@ async def test_warmup_request_log_persists_route_metadata() -> None:
     service = LimitWarmupService(repo, logs, sender=RouteMetadataSender())
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1094,7 +1319,8 @@ async def test_warmup_sends_use_bounded_concurrency() -> None:
     service = LimitWarmupService(repo, logs, sender=sender)
     accounts = [_account(f"acc_{index}") for index in range(6)]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000) for account in accounts},
@@ -1117,7 +1343,8 @@ async def test_warmup_completion_failure_cancels_pending_sends() -> None:
     accounts = [_account("acc_1"), _account("acc_2")]
 
     with pytest.raises(RuntimeError, match="completion failed"):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=accounts,
             settings=_settings(),
             before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000) for account in accounts},
@@ -1139,7 +1366,8 @@ async def test_warmup_completion_failure_finalizes_same_batch_sends() -> None:
     accounts = [_account("acc_1"), _account("acc_2")]
 
     with pytest.raises(RuntimeError, match="completion failed"):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=accounts,
             settings=_settings(),
             before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000) for account in accounts},
@@ -1177,7 +1405,8 @@ async def test_warmup_completion_failure_drains_finished_pending_sends(monkeypat
     monkeypatch.setattr(limit_warmup_service.asyncio, "wait", wait_with_finished_pending)
 
     with pytest.raises(RuntimeError, match="completion failed"):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=accounts,
             settings=_settings(),
             before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000) for account in accounts},
@@ -1197,7 +1426,8 @@ async def test_disabled_or_account_opt_out_does_not_send() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account(enabled=False)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1206,7 +1436,8 @@ async def test_disabled_or_account_opt_out_does_not_send() -> None:
         after_secondary={},
     )
     account.limit_warmup_enabled = True
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_enabled=False),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1226,7 +1457,8 @@ async def test_default_available_threshold_accepts_nonzero_reset_usage() -> None
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1246,7 +1478,8 @@ async def test_min_available_quota_threshold_uses_remaining_percent() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_min_available_percent=99.0),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1254,7 +1487,8 @@ async def test_min_available_quota_threshold_uses_remaining_percent() -> None:
         after_primary={account.id: _usage(account.id, used_percent=98, reset_at=2000)},
         after_secondary={},
     )
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_min_available_percent=99.0),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1274,7 +1508,8 @@ async def test_both_selected_windows_warm_primary_and_secondary_resets() -> None
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="both"),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1298,7 +1533,8 @@ async def test_monthly_free_quota_reset_warms_and_records_monthly_window() -> No
     account = _account()
     account.plan_type = "free"
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1321,7 +1557,8 @@ async def test_unused_already_free_quota_warms_on_first_eligible_refresh() -> No
     refresh_started_at = datetime(2026, 9, 8, 12, 0, tzinfo=timezone.utc).replace(tzinfo=None)
     monthly_reset_at = int(refresh_started_at.replace(tzinfo=timezone.utc).timestamp()) + 43_200 * 60
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1385,7 +1622,8 @@ async def test_initial_free_quota_candidate_rejects_unsafe_evidence(
             attempted_at=refresh_started_at - timedelta(days=1),
         )
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1425,7 +1663,8 @@ async def test_initial_free_quota_warmup_does_not_repeat_when_reset_at_slides() 
         recorded_at=first_refresh_at,
     )
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1437,7 +1676,8 @@ async def test_initial_free_quota_warmup_does_not_repeat_when_reset_at_slides() 
     )
 
     second_refresh_at = first_refresh_at + timedelta(minutes=1)
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1470,7 +1710,8 @@ async def test_primary_attempt_created_in_same_refresh_closes_initial_free_quota
     refresh_started_at = datetime(2026, 9, 8, 12, 0, tzinfo=timezone.utc).replace(tzinfo=None)
     monthly_reset_at = int(refresh_started_at.replace(tzinfo=timezone.utc).timestamp()) + 43_200 * 60
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="both"),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1509,7 +1750,8 @@ async def test_skipped_primary_attempt_created_in_same_refresh_closes_initial_fr
     refresh_started_at = datetime(2026, 9, 8, 12, 0, tzinfo=timezone.utc).replace(tzinfo=None)
     monthly_reset_at = int(refresh_started_at.replace(tzinfo=timezone.utc).timestamp()) + 43_200 * 60
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="both", limit_warmup_model="auto"),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1551,7 +1793,8 @@ async def test_lost_initial_free_claim_stops_before_staggered_idle_warmup(
     account = _account()
     account.plan_type = "free"
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(
             limit_warmup_windows="secondary",
@@ -1595,7 +1838,8 @@ async def test_confirmed_paid_to_free_transition_warms_fresh_monthly_window() ->
     refresh_started_at = datetime(2026, 8, 18, 18, 8, tzinfo=timezone.utc).replace(tzinfo=None)
     monthly_reset_at = int(refresh_started_at.replace(tzinfo=timezone.utc).timestamp()) + 43_200 * 60
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1719,7 +1963,8 @@ async def test_paid_to_free_transition_candidate_rejects_unsafe_evidence(
     refresh_started_at = datetime(2026, 8, 18, 18, 8, tzinfo=timezone.utc).replace(tzinfo=None)
     recorded_at = refresh_started_at + timedelta(seconds=sample_age_seconds)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(
             limit_warmup_windows="secondary",
@@ -1764,7 +2009,8 @@ async def test_paid_to_free_transition_warmup_is_deduplicated_by_monthly_reset()
     }
 
     async def run_once() -> None:
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=[account],
             settings=_settings(limit_warmup_windows="secondary"),
             before_primary={},
@@ -1790,7 +2036,8 @@ async def test_long_window_warmup_ignores_cross_window_transition() -> None:
     account = _account()
     account.plan_type = "free"
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_windows="secondary"),
         before_primary={},
@@ -1812,7 +2059,8 @@ async def test_primary_warmup_accepts_legacy_null_window_transition() -> None:
     before = _usage(account.id, used_percent=100, reset_at=1000)
     before.window = None
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: before},
@@ -1832,7 +2080,8 @@ async def test_unsafe_account_state_does_not_send() -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account(status=AccountStatus.PAUSED)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1856,7 +2105,8 @@ async def test_auto_model_unavailable_records_skipped_attempt(monkeypatch) -> No
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_model="auto"),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=1000)},
@@ -1957,7 +2207,8 @@ async def test_staggered_idle_warmup_disabled_by_default_does_not_prestart_idle_
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account()
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_staggered_idle_enabled=False),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -1982,7 +2233,8 @@ async def test_staggered_idle_warmup_blocks_outside_account_slot(monkeypatch) ->
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account("acc_2")
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[_account("acc_1"), account, _account("acc_3")],
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2009,7 +2261,8 @@ async def test_staggered_idle_warmup_prestarts_once_per_cycle(monkeypatch) -> No
     account = accounts[1]
 
     for _ in range(2):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=accounts,
             settings=_settings(limit_warmup_staggered_idle_enabled=True),
             before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2035,7 +2288,8 @@ async def test_staggered_idle_cohort_does_not_widen_candidate_evaluation(monkeyp
     cohort = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     selected = cohort[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[selected],
         stagger_accounts=cohort,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
@@ -2071,7 +2325,8 @@ async def test_staggered_idle_warmup_skips_when_reset_at_is_missing(monkeypatch)
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2106,7 +2361,8 @@ async def test_staggered_idle_warmup_skips_long_nonstandard_windows(monkeypatch)
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2143,7 +2399,8 @@ async def test_staggered_idle_warmup_ignores_selected_reset_windows(monkeypatch)
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(
             limit_warmup_windows="secondary",
@@ -2173,7 +2430,8 @@ async def test_staggered_idle_warmup_requires_unused_primary_window(monkeypatch)
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(
             limit_warmup_min_available_percent=80.0,
@@ -2206,7 +2464,8 @@ async def test_staggered_idle_warmup_accepts_upstream_idle_floor(monkeypatch) ->
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(
             limit_warmup_idle_threshold_percent=1.0,
@@ -2240,7 +2499,8 @@ async def test_staggered_idle_warmup_dedupes_across_reset_at_jitter(monkeypatch)
     settings = _settings(limit_warmup_staggered_idle_enabled=True, limit_warmup_cooldown_seconds=0)
 
     # First refresh: reset_at = 18000
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=settings,
         before_primary={account.id: _usage(account.id, used_percent=1.0, reset_at=18_000)},
@@ -2253,7 +2513,8 @@ async def test_staggered_idle_warmup_dedupes_across_reset_at_jitter(monkeypatch)
     assert len(repo.rows) == 1
 
     # Second refresh: reset_at jitters by 1 second to 18001
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=settings,
         before_primary={account.id: _usage(account.id, used_percent=1.0, reset_at=18_001)},
@@ -2283,7 +2544,8 @@ async def test_staggered_idle_warmup_dedupe_has_no_minute_boundary(monkeypatch) 
     settings = _settings(limit_warmup_staggered_idle_enabled=True, limit_warmup_cooldown_seconds=0)
 
     for reset_at in (18_059, 18_060):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=accounts,
             settings=settings,
             before_primary={account.id: _usage(account.id, used_percent=1.0, reset_at=reset_at)},
@@ -2306,7 +2568,8 @@ async def test_regular_warmup_ignores_reset_at_jitter(monkeypatch) -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account("acc_1")
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(
             limit_warmup_exhausted_threshold_percent=1.0,
@@ -2331,7 +2594,8 @@ async def test_regular_warmup_dedupes_same_reset_across_after_reset_at_jitter() 
     settings = _settings(limit_warmup_cooldown_seconds=0)
 
     for reset_at in (18_000, 18_001):
-        await service.run_after_usage_refresh(
+        await _run_after_usage_refresh(
+            service,
             accounts=[account],
             settings=settings,
             before_primary={account.id: _usage(account.id, used_percent=98.0, reset_at=1000)},
@@ -2352,7 +2616,8 @@ async def test_regular_warmup_boundary_59_seconds_rejected(monkeypatch) -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account("acc_1")
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(
             limit_warmup_exhausted_threshold_percent=1.0,
@@ -2376,7 +2641,8 @@ async def test_regular_warmup_boundary_60_seconds_accepted(monkeypatch) -> None:
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
     account = _account("acc_1")
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(
             limit_warmup_exhausted_threshold_percent=1.0,
@@ -2403,7 +2669,8 @@ async def test_staggered_idle_warmup_catches_slot_between_refresh_ticks(monkeypa
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2429,7 +2696,8 @@ async def test_staggered_idle_warmup_catches_slot_during_long_refresh(monkeypatc
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2455,7 +2723,8 @@ async def test_staggered_idle_warmup_requires_current_refresh_sample(monkeypatch
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=0, reset_at=18_000)},
@@ -2487,7 +2756,8 @@ async def test_staggered_idle_warmup_rejects_stale_entry_from_prior_cycle(monkey
     accounts = [_account("acc_1"), _account("acc_2"), _account("acc_3")]
     account = accounts[1]
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=accounts,
         settings=_settings(limit_warmup_staggered_idle_enabled=True),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=30_000)},
@@ -2528,7 +2798,8 @@ async def test_recent_attempt_cooldown_does_not_block_distinct_reset() -> None:
     sender = FakeSender()
     service = LimitWarmupService(repo, FakeRequestLogsRepo(), sender=sender)
 
-    await service.run_after_usage_refresh(
+    await _run_after_usage_refresh(
+        service,
         accounts=[account],
         settings=_settings(limit_warmup_cooldown_seconds=3600),
         before_primary={account.id: _usage(account.id, used_percent=100, reset_at=2000)},

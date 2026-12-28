@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping, cast
 from uuid import uuid4
 
+from app.core.balancer.logic import ACCOUNT_USAGE_LIMIT_REACHED_ERROR_CODE, ACCOUNT_USAGE_LIMIT_REACHED_ERROR_MESSAGE
 from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
 from app.core.clients.proxy import (  # noqa: F401
@@ -75,7 +76,7 @@ from app.core.utils.request_id import (
 )
 from app.core.utils.shared_future import _await_cleanup_deferring_cancellation
 from app.core.utils.sse import format_sse_event, parse_sse_data_json
-from app.db.models import DashboardSettings, StickySessionKind
+from app.db.models import AccountStatus, DashboardSettings, StickySessionKind
 from app.modules.api_keys.service import (
     ApiKeyData,
     ApiKeyUsageReservationData,
@@ -117,6 +118,7 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_key_strength,
     _http_bridge_payload_looks_like_full_resend,
     _http_bridge_precreated_retry_failure_error,
+    _http_bridge_previous_response_owner_unavailable_error,
     _http_bridge_prewarm_enabled,
     _http_bridge_replay_progress,
     _http_bridge_request_budget_seconds,
@@ -243,6 +245,7 @@ from app.modules.proxy._service.warmup import (
 from app.modules.proxy._service.warmup import (
     _WarmupUsageSnapshot as _WarmupUsageSnapshot,
 )
+from app.modules.proxy.account_eligibility import reauth_access_token_is_expired
 from app.modules.proxy.affinity import (
     _AffinityPolicy,
     _extract_model_class,
@@ -272,18 +275,22 @@ from app.modules.proxy.helpers import (
 from app.modules.proxy.load_balancer import (
     SECURITY_WORK_AUTHORIZED_ACCOUNTS_EXHAUSTED,
     AccountConcurrencyCaps,
+    AccountSelection,
     effective_account_concurrency_caps,
     effective_routing_tunables,
 )
 from app.modules.proxy.request_policy import client_reasoning_effort_for_log
+from app.modules.proxy.selection_errors import selection_failure_response
 from app.modules.proxy.tool_call_dedupe import (
     dedupe_replayed_side_effect_input_items,
 )
+from app.modules.usage.authorization import OwnerAuthorization, OwnerAuthorizationKind
 
 logger = logging.getLogger("app.modules.proxy.service")
 
 _HTTP_BRIDGE_CLEAN_CLOSE_RETRY_MAX_COUNT = 1
 _HTTP_BRIDGE_CLEAN_CLOSE_RETRY_JITTER_MAX_SECONDS = 2.0
+_HTTP_BRIDGE_OWNER_AUTHORIZATION_TIMEOUT_SECONDS = 5.0
 # Allow two maximum-size upstream messages per live request before revoking
 # delivery. The process-wide ceiling still bounds all live queues together.
 _HTTP_BRIDGE_LIVE_EVENT_QUEUE_REQUEST_BYTES = 2 * MAX_SSE_EVENT_BYTES
@@ -969,12 +976,79 @@ def _http_bridge_terminal_hard_turn_response_id(
     return response_id if isinstance(response_id, str) and response_id else None
 
 
+def _http_bridge_usage_limit_authorization_failed_error() -> ProxyResponseError:
+    return ProxyResponseError(
+        503,
+        openai_error(
+            "account_usage_limit_authorization_failed",
+            "Unable to verify account usage limit; retry later.",
+            error_type="server_error",
+        ),
+    )
+
+
+async def _load_owner_authorization(
+    proxy: Any,
+    account_id: str,
+    *,
+    timeout_seconds: float,
+    surface: str,
+) -> OwnerAuthorization:
+    try:
+        return await scheduler_for(proxy).wait_for(
+            proxy._load_balancer.authorize_account_fresh(account_id),
+            timeout=timeout_seconds,
+        )
+    except TimeoutError:
+        logger.warning("%s owner authorization timed out account_id=%s", surface, account_id)
+        return OwnerAuthorization(OwnerAuthorizationKind.AUTHORIZATION_FAILED)
+
+
+def _owner_authorization_error(
+    owner_authorization: OwnerAuthorization,
+    access_token_expires_at: float | None,
+) -> ProxyResponseError | None:
+    """Map a fresh owner decision to the shared pre-dispatch error contract."""
+    if owner_authorization.kind is OwnerAuthorizationKind.AUTHORIZATION_FAILED:
+        return _http_bridge_usage_limit_authorization_failed_error()
+    if owner_authorization.kind is OwnerAuthorizationKind.OWNER_UNAVAILABLE or (
+        owner_authorization.owner_status is AccountStatus.REAUTH_REQUIRED
+        and reauth_access_token_is_expired(AccountStatus.REAUTH_REQUIRED, access_token_expires_at)
+    ):
+        return _http_bridge_previous_response_owner_unavailable_error()
+    if owner_authorization.allowed:
+        return None
+    status_code, error_payload = selection_failure_response(
+        AccountSelection(
+            account=None,
+            error_message=ACCOUNT_USAGE_LIMIT_REACHED_ERROR_MESSAGE,
+            error_code=ACCOUNT_USAGE_LIMIT_REACHED_ERROR_CODE,
+        )
+    )
+    return ProxyResponseError(status_code, error_payload)
+
+
+def _ensure_http_bridge_session_owner_authorized(
+    session: "_HTTPBridgeSession",
+    owner_authorization: OwnerAuthorization,
+) -> None:
+    error = _owner_authorization_error(owner_authorization, session.access_token_expires_at)
+    if error is None:
+        return
+    if owner_authorization.kind is not OwnerAuthorizationKind.AUTHORIZATION_FAILED:
+        # Owner loss and policy denial retire the bridge after admitted turns
+        # drain; a failed policy read keeps it available for a retry.
+        session.upstream_control.reconnect_requested = True
+        session.upstream_control.retire_after_drain = True
+    raise error
+
+
 async def _rollback_http_bridge_recovery_turn_state_registration(
     service: Any,
     receipt: DurableBridgeAliasRegistrationReceipt,
 ) -> tuple[bool, asyncio.CancelledError | None]:
     rollback_task = scheduler_for(service).create_task(
-        service._durable_bridge.rollback_recovery_turn_state_registration(receipt=receipt)
+        service._rollback_http_bridge_recovery_turn_state_registration(receipt)
     )
     return await _await_task_deferring_cancellation(rollback_task)
 
@@ -1075,6 +1149,14 @@ async def _send_http_bridge_request_text_with_archive_id(
     await record_context_dispatch(
         request_state.context_dispatch, session.api_key, session.account.id, record_participant=False
     )
+    # Every send goes through here, retries and prewarms included. There is no
+    # await between this check and recording the send.
+    if session.replies_uncorrelated(request_state):
+        raise ProxyResponseError(
+            502,
+            openai_error("upstream_unavailable", "HTTP responses session bridge is closed"),
+            local_pre_dispatch_refusal=True,
+        )
     if on_send_started is not None:
         on_send_started()
     token = set_request_id(request_state.archive_request_id)
@@ -1083,6 +1165,7 @@ async def _send_http_bridge_request_text_with_archive_id(
         attempt = _HTTPBridgeResponseCreateAttempt(ordinal=request_state.response_create_attempt_count)
         request_state.response_create_attempt = attempt
         request_state.response_create_sent_at = clock.monotonic()
+        session.reply_ledger().record_send(request_state)
         session.upstream_reader_wakeup.set()
         request_state.last_dispatched_request_text = text_data
         try:
@@ -1947,6 +2030,10 @@ class _HTTPBridgeRequestSubmitMixin:
                 cache_key_family=session.key.affinity_kind,
                 model_class=_extract_model_class(session.request_model) if session.request_model else None,
             )
+            # This admission refusal sits above the pending-request enqueue and
+            # the upstream send, so the request never left the proxy. Mark it
+            # as our own refusal so a native Codex client gets the 503 instead
+            # of an empty 200 (issue #2388).
             cooldown_error = ProxyResponseError(
                 503,
                 openai_error(
@@ -1954,6 +2041,7 @@ class _HTTPBridgeRequestSubmitMixin:
                     _http_bridge_retry_circuit_suppression_message(block_reason, retry_after_seconds),
                 ),
                 retry_after_seconds=retry_after_seconds,
+                local_pre_dispatch_refusal=True,
             )
             if _http_bridge_cooldown_suppression_is_replay_safe(request_state):
                 setattr(cooldown_error, _HTTP_BRIDGE_PRE_SUBMIT_FAILURE_ATTR, True)
@@ -2719,13 +2807,17 @@ class _HTTPBridgeRequestSubmitMixin:
             # actually run: a session already holding its lease never depended
             # on a settings read to admit a turn.
             reacquire_snapshot = await self._http_bridge_reacquire_snapshot(session) if needs_stream_lease else None
+            owner_authorization = (
+                await self._fresh_http_bridge_owner_authorization(session) if needs_stream_lease else None
+            )
             async with session.pending_lock:
                 await self._ensure_http_bridge_session_stream_lease_locked(
                     session,
                     request_state=request_state,
                     snapshot=reacquire_snapshot,
+                    owner_authorization=owner_authorization,
                 )
-        except BaseException:
+        except BaseException as exc:
             # Recovery claims are made before admission. If reacquiring an
             # idle session's stream lease fails, no upstream frame can have
             # been sent; restore that claim before propagating the admission
@@ -2743,6 +2835,9 @@ class _HTTPBridgeRequestSubmitMixin:
                 )
             )
             await _await_task_deferring_cancellation(cleanup_task)
+            if isinstance(exc, ProxyResponseError) and not owned_unanchored_handoff:
+                if session.upstream_control.retire_after_drain and not session.upstream_close_attempted:
+                    await self._retire_http_bridge_after_drain_if_ready(session)
             raise
         try:
             await self._maybe_prewarm_http_bridge_session(
@@ -2764,14 +2859,26 @@ class _HTTPBridgeRequestSubmitMixin:
                 )
             )
             await _await_task_deferring_cancellation(cleanup_task)
+            if (
+                not owned_unanchored_handoff
+                and session.upstream_control.retire_after_drain
+                and not session.upstream_close_attempted
+            ):
+                await self._retire_http_bridge_after_drain_if_ready(session)
             raise
         try:
-            # Reuses the pre-prewarm snapshot: the registered admission waiter
-            # kept the lease from idle release, so this reacquire is a no-op
-            # unless the session closed mid-prewarm — a fresh refresh here
-            # could only stall an otherwise admissible request on a
-            # TTL-expired settings read (issue #1971).
+            # The fair-share snapshot remains reusable across prewarm, but the
+            # account policy is re-read immediately before queue admission.
+            if reacquire_snapshot is None and session.account_lease is None:
+                reacquire_snapshot = await self._http_bridge_reacquire_snapshot(session)
+            owner_authorization = await self._fresh_http_bridge_owner_authorization(session)
             async with session.pending_lock:
+                await self._ensure_http_bridge_session_stream_lease_locked(
+                    session,
+                    request_state=request_state,
+                    snapshot=reacquire_snapshot,
+                    owner_authorization=owner_authorization,
+                )
                 if session.queued_request_count >= queue_limit:
                     _log_http_bridge_event(
                         "bridge_queue_full",
@@ -2819,7 +2926,10 @@ class _HTTPBridgeRequestSubmitMixin:
                 )
             )
             await _await_task_deferring_cancellation(cleanup_task)
-            if retiring_before_queue_admit and not session.upstream_close_attempted:
+            if (
+                retiring_before_queue_admit
+                or (not owned_unanchored_handoff and session.upstream_control.retire_after_drain)
+            ) and not session.upstream_close_attempted:
                 await self._retire_http_bridge_after_drain_if_ready(session)
             raise
         try:
@@ -2877,7 +2987,14 @@ class _HTTPBridgeRequestSubmitMixin:
                     )
                     if recovered:
                         session.closed = False
-                if session.closed or ((session_unregistered or session_replaced) and not detached_handoff_can_submit):
+                replies_uncorrelated = session.replies_uncorrelated(request_state)
+                if (
+                    session.closed
+                    or replies_uncorrelated
+                    or ((session_unregistered or session_replaced) and not detached_handoff_can_submit)
+                ):
+                    if replies_uncorrelated:
+                        session.retire_uncorrelated_socket()
                     _log_http_bridge_event(
                         "submit_on_closed",
                         session.key,
@@ -2886,6 +3003,8 @@ class _HTTPBridgeRequestSubmitMixin:
                         detail=(
                             "session_retired_after_admission"
                             if session.closed
+                            else "replies_uncorrelated_after_admission"
+                            if replies_uncorrelated
                             else (
                                 "session_unregistered_after_admission"
                                 if session_unregistered
@@ -3174,6 +3293,8 @@ class _HTTPBridgeRequestSubmitMixin:
                                 retry_after_seconds=suppressed_retry_after_seconds,
                                 local_pre_dispatch_refusal=True,
                             )
+                    owner_authorization = await self._fresh_http_bridge_owner_authorization(session)
+                    _ensure_http_bridge_session_owner_authorized(session, owner_authorization)
                     if request_state.operation_rebind_required or (
                         request_state.operation_id is not None
                         and (
@@ -3264,16 +3385,18 @@ class _HTTPBridgeRequestSubmitMixin:
                     request_state.recovery_attempt_dispatched = True
                     request_state.operation_dispatched = request_state.operation_id is not None
                     session.last_used_at = clock.monotonic()
-                except asyncio.CancelledError:
+                except BaseException as exc:
                     if recovery_receipt is not None and not upstream_send_started:
-                        session.closed = True
-                        session.upstream_control.reconnect_requested = True
-                        session.upstream_control.retire_after_drain = True
+                        if isinstance(exc, asyncio.CancelledError):
+                            session.closed = True
+                            session.upstream_control.reconnect_requested = True
+                            session.upstream_control.retire_after_drain = True
+                        rollback_cancellation: asyncio.CancelledError | None = None
                         async with session.recovery_alias_lock:
                             try:
                                 (
                                     rolled_back,
-                                    _rollback_cancellation,
+                                    rollback_cancellation,
                                 ) = await _rollback_http_bridge_recovery_turn_state_registration(
                                     self,
                                     recovery_receipt,
@@ -3281,10 +3404,13 @@ class _HTTPBridgeRequestSubmitMixin:
                             except Exception:
                                 rolled_back = False
                                 logger.warning(
-                                    "Failed to roll back cancelled HTTP bridge recovery alias",
+                                    "Failed to roll back HTTP bridge recovery alias before dispatch",
                                     exc_info=True,
                                 )
                             if not rolled_back:
+                                session.closed = True
+                                session.upstream_control.reconnect_requested = True
+                                session.upstream_control.retire_after_drain = True
                                 _record_continuity_fail_closed(
                                     surface="http_bridge",
                                     reason="recovery_alias_rollback_failed",
@@ -3292,18 +3418,37 @@ class _HTTPBridgeRequestSubmitMixin:
                                     session_id=request_state.session_id,
                                     upstream_error_code="bridge_continuity_persistence_failed",
                                 )
+                        if rollback_cancellation is not None:
+                            session.closed = True
+                            session.upstream_control.reconnect_requested = True
+                            session.upstream_control.retire_after_drain = True
+                            raise rollback_cancellation
                     raise
         except ProxyResponseError:
-            await self._cleanup_http_bridge_submit_interruption(
-                session,
-                request_state=request_state,
-                gate_acquired=gate_acquired,
-                request_enqueued=request_enqueued,
-                counted_in_queue=True,
-                admission_waiter_registered=admission_waiter_registered,
-            )
-            if not session.upstream_close_attempted:
-                await self._retire_http_bridge_after_drain_if_ready(session)
+
+            async def cleanup_rejection() -> None:
+                await self._cleanup_http_bridge_submit_interruption(
+                    session,
+                    request_state=request_state,
+                    gate_acquired=gate_acquired,
+                    request_enqueued=request_enqueued,
+                    counted_in_queue=True,
+                    admission_waiter_registered=admission_waiter_registered,
+                )
+                if not session.upstream_close_attempted:
+                    await self._retire_http_bridge_after_drain_if_ready(session)
+
+            # A cancellation during create-lease release must not skip the
+            # remaining idle-stream release or retirement of a rejected owner.
+            cleanup_task = scheduler_for(self).create_task(cleanup_rejection())
+            cancellation = None
+            try:
+                _, cancellation = await _await_task_deferring_cancellation(cleanup_task)
+            except Exception:
+                # The client must still receive the mapped authorization error.
+                logger.warning("Failed to clean up rejected HTTP bridge submit", exc_info=True)
+            if cancellation is not None:
+                raise cancellation
             raise
         except asyncio.CancelledError as cancellation:
             cleanup_task = scheduler_for(self).create_task(
@@ -3692,7 +3837,10 @@ class _HTTPBridgeRequestSubmitMixin:
                     elif http_bridge_sessions is not None:
                         current_session = http_bridge_sessions.get(session.key)
                     session_replaced = current_session is not session
-                    if session.closed or session_replaced:
+                    replies_uncorrelated = session.replies_uncorrelated(warmup_state)
+                    if session.closed or session_replaced or replies_uncorrelated:
+                        if replies_uncorrelated:
+                            session.retire_uncorrelated_socket()
                         _log_http_bridge_event(
                             "submit_on_closed",
                             session.key,
@@ -3701,6 +3849,8 @@ class _HTTPBridgeRequestSubmitMixin:
                             detail=(
                                 "prewarm_session_retired_after_admission"
                                 if session.closed
+                                else "prewarm_replies_uncorrelated_after_admission"
+                                if replies_uncorrelated
                                 else "prewarm_session_replaced_after_admission"
                             ),
                             cache_key_family=session.key.affinity_kind,
@@ -3717,6 +3867,8 @@ class _HTTPBridgeRequestSubmitMixin:
                         )
                         gate_acquired = False
                         return
+                    owner_authorization = await self._fresh_http_bridge_owner_authorization(session)
+                    _ensure_http_bridge_session_owner_authorized(session, owner_authorization)
                     async with session.pending_lock:
                         session.pending_requests.append(warmup_state)
                     request_enqueued = True
@@ -3899,6 +4051,7 @@ class _HTTPBridgeRequestSubmitMixin:
             nonlocal retire_closed_session
             async with session.pending_lock:
                 if request_enqueued and request_state in session.pending_requests:
+                    session.note_unanswered_send(request_state)
                     session.pending_requests.remove(request_state)
                 if counted_in_queue:
                     session.queued_request_count = max(0, session.queued_request_count - 1)
@@ -4158,12 +4311,26 @@ class _HTTPBridgeRequestSubmitMixin:
             routing_tunables=effective_routing_tunables(dashboard_settings),
         )
 
+    async def _fresh_http_bridge_owner_authorization(
+        self: Any,
+        session: "_HTTPBridgeSession",
+    ) -> OwnerAuthorization:
+        # Final dispatch reads stay under lifecycle_lock so a reconnect cannot
+        # switch the owner between authorization and upstream send.
+        return await _load_owner_authorization(
+            self,
+            session.account.id,
+            timeout_seconds=_HTTP_BRIDGE_OWNER_AUTHORIZATION_TIMEOUT_SECONDS,
+            surface="HTTP bridge",
+        )
+
     async def _ensure_http_bridge_session_stream_lease_locked(
         self: Any,
         session: "_HTTPBridgeSession",
         *,
         snapshot: _HTTPBridgeReacquireSnapshot | None,
         request_state: _WebSocketRequestState | None = None,
+        owner_authorization: OwnerAuthorization | None = None,
     ) -> None:
         """Reacquire the account stream lease for a session idled between turns.
 
@@ -4177,6 +4344,10 @@ class _HTTPBridgeRequestSubmitMixin:
         admission again. Denial raises the standard local-cap envelope so the
         existing recoverable capacity wait applies.
 
+        An idle session is revalidated before reacquiring its lease. Every turn,
+        including one whose session still holds a lease, is then revalidated
+        immediately before queue admission and again at the dispatch boundary.
+
         The lease stays per-session (one upstream stream): a session that
         already holds a lease admits further queued turns without acquiring
         another, because those turns multiplex over the session's single
@@ -4189,10 +4360,12 @@ class _HTTPBridgeRequestSubmitMixin:
         fair-share denial raises the standard local-cap envelope with the
         fair-share code so the recoverable capacity wait applies.
         """
-        if session.account_lease is not None or session.closed:
-            return
         load_balancer = getattr(self, "_load_balancer", None)
         if load_balancer is None:
+            return
+        if owner_authorization is not None:
+            _ensure_http_bridge_session_owner_authorized(session, owner_authorization)
+        if session.account_lease is not None or session.closed:
             return
         assert snapshot is not None, "stream reacquisition requires a pre-lock settings snapshot"
         api_key_id = session.key.api_key_id
@@ -4404,6 +4577,7 @@ class _HTTPBridgeRequestSubmitMixin:
                         or request_state.downstream_visible
                     ),
                 )
+                session.note_unanswered_send(request_state)
                 session.pending_requests.remove(request_state)
                 if _http_bridge_request_counts_against_queue(request_state):
                     session.queued_request_count = max(0, session.queued_request_count - 1)

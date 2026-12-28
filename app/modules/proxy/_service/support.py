@@ -145,6 +145,27 @@ _ACCOUNT_SELECTION_RETRY_HINT_RE = re.compile(r"try again in\s+([0-9]+(?:\.[0-9]
 _LOCAL_ACCOUNT_CAP_ERROR_CODES = frozenset(
     {"account_response_create_cap", "account_stream_cap", "api_key_stream_fair_share"}
 )
+_LOCAL_PROXY_ERROR_CODES = frozenset(
+    {
+        "bridge_owner_forward_failed",
+        "bridge_instance_mismatch",
+        "bridge_owner_unreachable",
+        "preferred_account_unavailable",
+        "previous_response_owner_unavailable",
+        "insufficient_image_quota",
+        "ip_forbidden",
+        "no_accounts",
+        "no_plan_support_for_model",
+        "additional_quota_data_unavailable",
+        "account_usage_limit_reached",
+        "account_usage_limit_authorization_failed",
+        "no_additional_quota_eligible_accounts",
+        "payload_too_large",
+        "proxy_overloaded",
+        "upstream_request_timeout",
+        "upstream_unavailable",
+    }
+)
 _ACCOUNT_MODEL_UNSUPPORTED_ERROR_CODE = "account_model_unsupported"
 _PROPAGATED_CAPACITY_STARTUP_WAIT: ContextVar[asyncio.Event | None] = ContextVar(
     "propagated_capacity_startup_wait",
@@ -1204,6 +1225,9 @@ class _WebSocketRequestState:
     # references pinned to the uploading subscription account. Previous
     # response ownership is recorded separately after continuity lookup.
     source_route_excluded: bool = False
+    # True when pooled cost-share admission succeeded only via a model source
+    # price for a model missing from the global OpenAI catalog.
+    source_priced_admission_override: bool = False
     request_usage_budget: ApiKeyRequestUsageBudget | None = None
     # The budget the persisted API-key reservation was last grown to after the
     # HTTP bridge injected its own ``previous_response_id`` (issue #2090).
@@ -1490,6 +1514,22 @@ class _WebSocketRequestState:
     pending_tool_call_identities: dict[str, str] = field(default_factory=dict)
     downstream_tool_call_identities: dict[str, str] = field(default_factory=dict)
     tool_call_manifest_invalid: bool = False
+    # The terminal response output is retained independently of the SSE event
+    # spool.  It is the assistant side of the durable replay transcript and
+    # is only collected while the gated capture writer is enabled.
+    response_output_items: list[JsonValue] = field(default_factory=list)
+    # Some Codex streams put the canonical output only on output_item.done
+    # events and leave response.completed.response.output empty. Keep the
+    # completed items keyed by output_index until the terminal event arrives.
+    response_output_items_by_index: dict[int, JsonValue] = field(default_factory=dict)
+    # Keep output_item.added indexes so a missing output_item.done cannot be
+    # mistaken for a complete replay transcript at response.completed.
+    response_output_item_added_indexes: set[int] = field(default_factory=set)
+    # Keep the stable identity observed on each added item so a later done
+    # frame cannot replace it with a different output item at the same index.
+    response_output_item_added_identities: dict[int, dict[str, str]] = field(default_factory=dict)
+    response_output_items_event_invalid: bool = False
+    response_output_items_complete: bool = False
     seen_tool_call_keys: dict[ToolCallDedupeKey, None] = field(default_factory=dict)
     completed_output_items: list[_CompletedOutputItemSignature] = field(default_factory=list)
     input_item_count: int = 0
@@ -1622,6 +1662,28 @@ class _DurableOperationLineage:
     pending_handoff_events: set[asyncio.Event] = field(default_factory=set)
 
 
+@dataclass(slots=True)
+class _HTTPBridgeReplyLedger:
+    """Reply ownership on one upstream socket."""
+
+    upstream: UpstreamWebSocket
+    # Something was sent on this socket.
+    used: bool = False
+    # The one request sent whose response upstream has not named yet.
+    unnamed: "_WebSocketRequestState | None" = None
+    # The response upstream is producing: its id and the request it answers.
+    streaming: "tuple[str, _WebSocketRequestState | None] | None" = None
+    created_ids: set[str] = field(default_factory=set)
+    # No further sends: a reply may still arrive for a request that is gone.
+    fenced: bool = False
+    # Upstream named a response that no waiting request owns.
+    orphaned: bool = False
+
+    def record_send(self, request_state: "_WebSocketRequestState") -> None:
+        self.used = True
+        self.unnamed = request_state
+
+
 @dataclass(slots=True, weakref_slot=True)
 class _HTTPBridgeSession:
     key: _HTTPBridgeSessionKey
@@ -1750,6 +1812,101 @@ class _HTTPBridgeSession:
     durable_operation_lineage: _DurableOperationLineage | None = None
     pending_replacement_handoff_events: set[asyncio.Event] = field(default_factory=set)
 
+    # Which request each reply on the current socket answers. ``response.created``
+    # and output frames carry no request id, so ownership comes from send order:
+    # upstream runs the creates on one socket in turn.
+    replies: "_HTTPBridgeReplyLedger | None" = None
+
+    def reply_ledger(self) -> "_HTTPBridgeReplyLedger":
+        """The ledger of the current socket. A reconnect starts a new one."""
+        if self.replies is None or self.replies.upstream is not self.upstream:
+            self.replies = _HTTPBridgeReplyLedger(upstream=self.upstream)
+        return self.replies
+
+    def retire_uncorrelated_socket(self) -> None:
+        """Refuse further sends on this socket and replace it once it drains."""
+        self.reply_ledger().fenced = True
+        self.upstream_control.reconnect_requested = True
+        self.upstream_control.retire_after_drain = True
+
+    def replies_uncorrelated(self, request_state: "_WebSocketRequestState | None" = None) -> bool:
+        """True when sending ``request_state`` now could cross its reply with another."""
+        ledger = self.reply_ledger()
+        return ledger.fenced or (ledger.unnamed is not None and ledger.unnamed is not request_state)
+
+    def claim_created_response(self, response_id: str | None) -> "tuple[bool, _WebSocketRequestState | None]":
+        """Return ``(known, owner)`` for a ``response.created``.
+
+        ``known`` is False when nothing was sent through this socket's ledger
+        or the response already has an owner. A known response without a
+        waiting owner is orphaned. Call under ``pending_lock``.
+        """
+        ledger = self.reply_ledger()
+        if response_id is None or not ledger.used or any(s.response_id == response_id for s in self.pending_requests):
+            return False, None
+        owner, ledger.unnamed = ledger.unnamed, None
+        ledger.created_ids.add(response_id)
+        ledger.streaming = (response_id, owner)
+        if owner is not None and owner.response_id is None and owner in self.pending_requests:
+            owner.response_id = response_id
+            return True, owner
+        ledger.orphaned = True
+        self.retire_uncorrelated_socket()
+        return True, None
+
+    def output_owner(self) -> "tuple[bool, _WebSocketRequestState | None]":
+        """Return ``(known, owner)`` for output that names no response.
+
+        A known owner that stopped waiting is None: its output goes to nobody.
+        Call under ``pending_lock``.
+        """
+        ledger = self.reply_ledger()
+        if not ledger.used:
+            return False, None
+        owner = ledger.streaming[1] if ledger.streaming is not None else ledger.unnamed
+        return True, owner if owner in self.pending_requests else None
+
+    def note_terminal(
+        self,
+        request_state: "_WebSocketRequestState | None",
+        response_id: str | None,
+        *,
+        rejected: bool = False,
+    ) -> None:
+        """Record a terminal event, and the request it ended, if any.
+
+        A request ended by an event that does not name its response may still be
+        answered, so the socket is fenced. ``rejected`` marks an error that
+        identifies the refused request by its input. Call under ``pending_lock``.
+        """
+        ledger = self.reply_ledger()
+        if response_id is not None:
+            if request_state is not None and request_state.response_id == response_id:
+                ledger.created_ids.add(response_id)
+                if ledger.unnamed is request_state:
+                    ledger.unnamed = None
+            if ledger.streaming is not None and ledger.streaming[0] == response_id:
+                ledger.streaming = None
+        if request_state is None or (response_id is not None and request_state.response_id == response_id):
+            return
+        if rejected:
+            # Upstream refused this create for its input: no reply follows.
+            if ledger.unnamed is request_state:
+                ledger.unnamed = None
+            if ledger.streaming is not None and ledger.streaming[1] is request_state:
+                ledger.streaming = None
+            return
+        self.note_unanswered_send(request_state)
+
+    def note_unanswered_send(self, request_state: "_WebSocketRequestState") -> None:
+        """Fence the socket when a request sent on it is dropped before its own terminal event.
+
+        Call under ``pending_lock``.
+        """
+        ledger = self.reply_ledger()
+        if ledger.unnamed is request_state or request_state.response_id in ledger.created_ids:
+            self.retire_uncorrelated_socket()
+
     def require_send_settled(self) -> None:
         claim = self.send_settlement_claimed
         if claim is not None and not claim.is_set():
@@ -1774,6 +1931,7 @@ class _HTTPBridgeSession:
         self.account = account
         self.headers = headers
         self.upstream = upstream
+        self.replies = None
         self.send_settlement_claimed = None
         self.access_token_expires_at = access_token_expires_at
         if connected_at is not None:

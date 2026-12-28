@@ -805,7 +805,8 @@ async def test_successful_early_refresh_preserves_analytical_readiness(
 @pytest.mark.asyncio
 async def test_snapshot_generation_waits_for_sqlite_writer_and_releases_during_collection(db_setup, monkeypatch):
     async with SessionLocal() as session:
-        if session.get_bind().dialect.name != "sqlite" or session.get_bind().url.database == ":memory:":
+        engine = session.get_bind().engine
+        if engine.dialect.name != "sqlite" or engine.url.database == ":memory:":
             pytest.skip("File-backed SQLite only")
     worker = ReadSnapshotScheduler()
     assert await worker.leader.try_acquire()

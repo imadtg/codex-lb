@@ -314,3 +314,57 @@ async def test_transition_origin(async_client, app_instance, monkeypatch, origin
         assert connected == [owner.chatgpt_account_id, spare.chatgpt_account_id]
         wire = json.loads(new.sent_text[0])
         assert "previous_response_id" not in wire and wire["input"] == follow
+
+
+@pytest.mark.parametrize("earlier", ("owner", "peer"))
+async def test_scoped_deadline(app_instance, monkeypatch, caplog, earlier):
+    """The HTTP owner failure must be justified by both windows of the authorized pool."""
+    from sqlalchemy import select
+
+    from app.db.models import Account
+    from app.db.session import SessionLocal
+    from app.modules.usage.repository import UsageRepository
+    from scripts.continuity_lab import Provider
+    from scripts.replay_quota import MARKER, replay
+    from scripts.virtual_account import Member
+    from tests.integration.test_continuity_lab import make_bridge
+    from tests.integration.test_virtual_account import install
+
+    caplog.set_level("INFO", logger="app.modules.proxy.continuity")
+    now = int(time.time())
+    provider = Provider(now + 3600, step="ok")
+    async with _client_reporting_committed_stream_failures(app_instance) as client:
+        send = await make_bridge(client, app_instance, monkeypatch, provider)
+        body = {
+            "model": "gpt-5.4",
+            "instructions": "",
+            "stream": True,
+            "input": [{"role": "user", "content": "original"}],
+        }
+        status, frames = await send(body)
+        assert status == 200
+        original = provider.attempts[0][0]
+        pool = tuple(
+            Member(primary=1 if (name == original) == (earlier == "owner") else 2) for name in ("lab-a", "lab-b")
+        )
+        await install(pool, now)
+        async with SessionLocal() as db:
+            for account_id in (await db.scalars(select(Account.id))).all():
+                await UsageRepository(db).add_entry(
+                    account_id=account_id,
+                    used_percent=10,
+                    window="secondary",
+                    window_minutes=10080,
+                    reset_at=now + 72000,
+                )
+        body["input"][0]["content"] = "changed"
+        body["input"].extend([*frames[-1]["response"]["output"], {"role": "user", "content": "next"}])
+        status, frames = await send(body)
+        assert status == 429 and frames[0]["error"]["resets_at"] == now + 3600
+        assert len(provider.attempts) == 1
+        (record,) = [
+            json.loads(r.getMessage().removeprefix(MARKER)) for r in caplog.records if r.getMessage().startswith(MARKER)
+        ]
+        assert replay(record).result == "matched", record
+        record["terminal"][1] += 1
+        assert replay(record).result == "wrong_deadline"

@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from hatchling.builders.hooks.plugin.interface import BuildHookInterface  # ty: ignore[unresolved-import]
+from hatchling.builders.hooks.plugin.interface import BuildHookInterface  # ty: ignore[import-not-found]
 
 
 class CustomBuildHook(BuildHookInterface):

@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw";
 import { z } from "zod";
 
+import { AccountUsageLimitUpdateRequestSchema } from "@/features/accounts/schemas";
 import type { InviteDescription } from "@/features/auth/schemas";
 import type { DashboardRole, DashboardUser } from "@/features/access/api";
 import type { AuditEntry, AuthProvider, RoleMapping, ScimToken } from "@/features/organisation/api";
@@ -485,9 +486,9 @@ type MockState = {
   }>;
 };
 
-function createInitialState(): MockState {
+function createInitialState(accounts: AccountSummary[] = createDefaultAccounts()): MockState {
   return {
-    accounts: createDefaultAccounts(),
+    accounts,
     requestLogs: createDefaultRequestLogs(),
     conversations: createDefaultConversations(),
     conversationDetails: [
@@ -532,8 +533,8 @@ function createInitialState(): MockState {
 
 let state: MockState = createInitialState();
 
-export function resetMockState(): void {
-  state = createInitialState();
+export function resetMockState(accounts?: AccountSummary[]): void {
+  state = createInitialState(accounts);
 }
 
 function parseDateValue(value: string | null): number | null {
@@ -702,6 +703,21 @@ function requestLogOptionsFromEntries(
 
 function findAccount(accountId: string): AccountSummary | undefined {
   return state.accounts.find((account) => account.accountId === accountId);
+}
+
+function effectiveMockUsageLimit(account: AccountSummary, windowMinutes: number | null | undefined): number | null {
+  if (!account.usageLimitEnabled) return null;
+  if (windowMinutes === 300) return account.usageLimit5HPercent ?? account.usageLimitPercent ?? null;
+  if (windowMinutes === 10_080) return account.usageLimitWeeklyPercent ?? account.usageLimitPercent ?? null;
+  return account.usageLimitPercent ?? null;
+}
+
+// The real evaluation lives in the backend; the mock only keeps reads consistent with the saved policy.
+function refreshMockUsageLimitSnapshot(account: AccountSummary): void {
+  account.effectiveLimitPrimary = effectiveMockUsageLimit(account, account.windowMinutesPrimary);
+  account.effectiveLimitSecondary = effectiveMockUsageLimit(account, account.windowMinutesSecondary);
+  account.effectiveLimitMonthly = effectiveMockUsageLimit(account, account.windowMinutesMonthly);
+  account.usageLimitState = account.usageLimitEnabled ? "available" : "disabled";
 }
 
 function findApiKey(keyId: string): ApiKey | undefined {
@@ -1146,6 +1162,57 @@ export const handlers = [
     },
   ),
 
+  http.put(
+    "/api/accounts/:accountId/usage-limit",
+    async ({ params, request }) => {
+      const accountId = String(params.accountId);
+      const account = findAccount(accountId);
+      if (!account) {
+        return HttpResponse.json(
+          {
+            error: { code: "account_not_found", message: "Account not found" },
+          },
+          { status: 404 },
+        );
+      }
+      const payload = await parseJsonBody(request, AccountUsageLimitUpdateRequestSchema);
+      const percentages = payload && [
+        payload.percent === undefined ? account.usageLimitPercent : payload.percent,
+        payload.percent5H === undefined ? account.usageLimit5HPercent : payload.percent5H,
+        payload.percentWeekly === undefined ? account.usageLimitWeeklyPercent : payload.percentWeekly,
+      ];
+      if (!payload || (payload.enabled && !percentages?.some((value) => value != null))) {
+        return HttpResponse.json(
+          {
+            error: {
+              code: "validation_error",
+              message: "Invalid account usage limit payload",
+            },
+          },
+          { status: 422 },
+        );
+      }
+      account.usageLimitEnabled = payload.enabled;
+      if (payload.percent !== undefined) {
+        account.usageLimitPercent = payload.percent;
+      }
+      if (payload.percent5H !== undefined) {
+        account.usageLimit5HPercent = payload.percent5H;
+      }
+      if (payload.percentWeekly !== undefined) {
+        account.usageLimitWeeklyPercent = payload.percentWeekly;
+      }
+      refreshMockUsageLimitSnapshot(account);
+      return HttpResponse.json({
+        accountId,
+        enabled: account.usageLimitEnabled,
+        percent: account.usageLimitPercent ?? null,
+        percent5H: account.usageLimit5HPercent ?? null,
+        percentWeekly: account.usageLimitWeeklyPercent ?? null,
+      });
+    },
+  ),
+
   http.patch("/api/accounts/:accountId", async ({ params, request }) => {
     const accountId = String(params.accountId);
     const account = findAccount(accountId);
@@ -1447,6 +1514,170 @@ export const handlers = [
       statusCode: 200,
       elapsedMs: 24,
       error: null,
+    });
+  }),
+
+  http.get("/api/settings/upstream-proxy/nordvpn/detection", () =>
+    HttpResponse.json({
+      credentialsSource: "saved",
+      proxyScheme: "https",
+      proxyPort: 89,
+    }),
+  ),
+
+  http.get("/api/settings/upstream-proxy/nordvpn/catalog", () =>
+    HttpResponse.json({
+      countries: [
+        {
+          code: "NL",
+          name: "Netherlands",
+          serverCount: 1,
+          servers: [
+            {
+              id: "201",
+              name: "NL 201",
+              server: "nl201",
+              hostname: "nl201.nordvpn.com",
+              proxyHost: "nl201.proxy.nordvpn.com",
+              countryCode: "NL",
+              country: "Netherlands",
+              city: "Amsterdam",
+              load: 7,
+            },
+          ],
+        },
+        {
+          code: "US",
+          name: "United States",
+          serverCount: 2,
+          servers: [
+            {
+              id: "102",
+              name: "US 102",
+              server: "us102",
+              hostname: "us102.nordvpn.com",
+              proxyHost: "us102.proxy.nordvpn.com",
+              countryCode: "US",
+              country: "United States",
+              city: "New York",
+              load: 12,
+            },
+            {
+              id: "101",
+              name: "US 101",
+              server: "us101",
+              hostname: "us101.nordvpn.com",
+              proxyHost: "us101.proxy.nordvpn.com",
+              countryCode: "US",
+              country: "United States",
+              city: "New York",
+              load: 30,
+            },
+          ],
+        },
+      ],
+      totalServers: 3,
+    }),
+  ),
+
+  http.post("/api/settings/upstream-proxy/nordvpn/test", async ({ request }) => {
+    const payload = await parseJsonBody(
+      request,
+      z.looseObject({
+        username: z.string().nullable().optional(),
+        password: z.string().nullable().optional(),
+        proxyHost: z.string().nullable().optional(),
+      }),
+    );
+    if (!payload) {
+      return HttpResponse.json(
+        { error: { code: "nordvpn_credentials_required", message: "Credentials required" } },
+        { status: 400 },
+      );
+    }
+    const host = payload.proxyHost ?? "nl201.proxy.nordvpn.com";
+    return HttpResponse.json({
+      server: host.replace(/\.proxy\.nordvpn\.com$/, ""),
+      ip: "203.0.113.10",
+      elapsedMs: 24,
+    });
+  }),
+
+  http.post("/api/settings/upstream-proxy/nordvpn/import", async ({ request }) => {
+    const payload = await parseJsonBody(
+      request,
+      z.looseObject({
+        username: z.string().nullable().optional(),
+        password: z.string().nullable().optional(),
+        servers: z
+          .array(
+            z.looseObject({
+              proxyHost: z.string(),
+              countryCode: z.string().nullable().optional(),
+              city: z.string().nullable().optional(),
+            }),
+          )
+          .min(1),
+        poolName: z.string().nullable().optional(),
+      }),
+    );
+    if (!payload) {
+      return HttpResponse.json(
+        { error: { code: "nordvpn_credentials_required", message: "Credentials required" } },
+        { status: 400 },
+      );
+    }
+    const existingTransports = new Set(
+      state.upstreamProxyAdmin.endpoints.map(
+        (endpoint) => `${endpoint.scheme.toLowerCase()}|${endpoint.host.toLowerCase()}|${endpoint.port}`,
+      ),
+    );
+    const imported: UpstreamProxyAdmin["endpoints"] = [];
+    let skippedCount = 0;
+    for (const server of payload.servers) {
+      const host = server.proxyHost.toLowerCase();
+      const transport = `https|${host}|89`;
+      if (existingTransports.has(transport)) {
+        skippedCount += 1;
+        continue;
+      }
+      existingTransports.add(transport);
+      const endpoint = {
+        id: `ep_nordvpn_${state.upstreamProxyAdmin.endpoints.length + imported.length + 1}`,
+        name: `NordVPN ${host.replace(/\.proxy\.nordvpn\.com$/, "")}`,
+        scheme: "https" as const,
+        host,
+        port: 89,
+        username: payload.username ?? "saved-user",
+        isActive: true,
+        plaintextCredentials: false,
+      };
+      imported.push(endpoint);
+    }
+    let poolId: string | null = null;
+    if (payload.poolName && imported.length > 0) {
+      poolId = `pool_nordvpn_${state.upstreamProxyAdmin.pools.length + 1}`;
+      state.upstreamProxyAdmin = {
+        ...state.upstreamProxyAdmin,
+        pools: [
+          ...state.upstreamProxyAdmin.pools,
+          {
+            id: poolId,
+            name: payload.poolName,
+            isActive: true,
+            endpointIds: imported.map((endpoint) => endpoint.id),
+          },
+        ],
+      };
+    }
+    state.upstreamProxyAdmin = {
+      ...state.upstreamProxyAdmin,
+      endpoints: [...state.upstreamProxyAdmin.endpoints, ...imported],
+    };
+    return HttpResponse.json({
+      imported,
+      skippedCount,
+      poolId,
     });
   }),
 

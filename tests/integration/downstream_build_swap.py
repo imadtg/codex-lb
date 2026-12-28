@@ -37,7 +37,8 @@ if PHASE != "seed":
     # upstream-written state including the original operation records.
     @pytest_asyncio.fixture
     async def _reset_db_state():
-        assert STATE.exists() and Path(engine.url.database) == STATE.parent / "test.db"
+        database = engine.url.database
+        assert database and STATE.exists() and Path(database) == STATE.parent / "test.db"
         yield
 
 

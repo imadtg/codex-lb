@@ -81,3 +81,15 @@ The proxy SHALL correlate candidate window evidence, selection, subscription ref
 #### Scenario: Isolation
 - **WHEN** turns share a client identifier or a connection
 - **THEN** no account observation from one turn is attributed to the other
+
+#### Scenario: Empty selection
+- **WHEN** a scoped candidate is excluded before dispatch
+- **THEN** the verifier SHALL distinguish observed filter reasons from a missing candidate and SHALL NOT infer available capacity from a usage sample alone
+
+#### Scenario: Restricted owner and measured pool
+- **WHEN** a restricted owner decision leads to a measured pool exhaustion result
+- **THEN** replay SHALL compare the exposed deadline against the recorded authorized pool where independently sufficient and otherwise report the missing evidence
+
+#### Scenario: Outcome coverage
+- **WHEN** old and new records share a log
+- **THEN** the verifier SHALL separate completed and non-quota outcomes from quota checks and SHALL NOT count an unverified outcome as a deadline match

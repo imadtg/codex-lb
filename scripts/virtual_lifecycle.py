@@ -174,6 +174,13 @@ BOUNDARIES = {
     "test_trace_isolation": 1,
     "test_untrusted_log": 1,
     "test_running_replay": 1,
+    "test_parallel_exclusions": 2 * 3 * 3,
+    "test_authorized_snapshot": 2 * 7,
+    "test_measured_windows": 2 * 5,
+    "test_mixed_evidence": 3 * 3,
+    "test_scoped_deadline": 2,
+    "test_long_metadata": 3 * 3 * 4,
+    "test_payload_boundaries": 3 * 3 * 3 * 2,
 }
 
 

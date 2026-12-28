@@ -170,3 +170,71 @@ def test_exchange_boundaries():
             assert actual == (items if complete else None), (n, phase, older, summary)
     for tail in ([NEXT], [PREFIX["compact"], NEXT], [PREFIX["compact"], ANSWER, NEXT]):
         assert safety.project_http_quota_history({"model": "gpt-5.4", "input": cast(list[JsonValue], tail)}) is None
+
+
+@pytest.mark.parametrize(
+    "length,position,field",
+    tuple(product((3, 69, 81), ("first", "last", "next"), ("valid", "hook", "namespace", "resource"))),
+)
+def test_long_metadata(length, position, field):
+    """Cross the stored boundary on either side of a two-item continuation."""
+    prefix = [ASK, *[item for _ in range(length // 2) for item in (ANSWER, NEXT)]]
+    items: list[dict[str, Any]] = [*prefix, ANSWER, NEXT]
+    index = {"first": 0, "last": length - 1, "next": length + 1}[position]
+    provenance: dict[str, Any] = {"type": "harness", "hook": False, "namespace": "clock"}
+    provenance.update(
+        {"valid": {}, "hook": {"hook": 1}, "namespace": {"namespace": ""}, "resource": {"file_id": "owned"}}[field]
+    )
+    metadata = {
+        "turn_id": "turn",
+        "content_item_kinds": ["model.base_instructions"],
+        "content_item_metadata": [{"provenance": provenance}],
+    }
+    items[index] = {**items[index], META: metadata}
+    body: dict[str, Any] = {"model": "gpt-5.4", "input": items, "reasoning": {"context": "all_turns"}}
+    assert safety.project_codex_unanchored_input(body) == (items if field == "valid" else None)
+    for transport in TRANSPORT:
+        verdict = relocate(body, length, transport)
+        assert verdict.movable == (field == "valid"), (transport, verdict.decline_reason)
+        assert verdict.body == (body if field == "valid" else None)
+
+
+@pytest.mark.parametrize(
+    "kind,offset,position,anchored",
+    tuple(product(("audio", "file", "tool"), (-1, 0, 1), ("history", "recent", "tail"), (False, True))),
+)
+def test_payload_boundaries(kind, offset, position, anchored):
+    from app.core.clients import proxy as client
+    from app.modules.proxy._service.streaming import helpers
+
+    # Two-byte characters distinguish bytes from character counts at the limits.
+    size = (32768 if kind == "tool" else 65536) + offset
+    data = "é" * (size // 2) + "x" * (size % 2)
+    target = {
+        "audio": {"type": "input_audio", "input_audio": {"data": data, "format": "wav"}},
+        "file": {"type": "input_file", "file_data": data, "filename": "report.txt"},
+        "tool": {**RESULT, "output": data},
+    }[kind]
+    pairs = [CALL, target] if kind == "tool" else [target]
+    tail = [dict(ANSWER, content=[{"type": "output_text", "text": str(i)}]) for i in range(4)]
+    items = {"history": [ASK, *pairs, NEXT, *tail], "recent": [ASK, *pairs, *tail], "tail": [ASK, *tail, *pairs]}[
+        position
+    ]
+    body: dict[str, Any] = {"model": "gpt-5.4", "input": items}
+    if anchored:
+        body["previous_response_id"] = "anchor"
+    original = deepcopy(body)
+    expected = (kind == "audio" or offset > 0) and (
+        position == "history" or (kind == "tool" and position == "recent" and not anchored)
+    )
+    for module in (client, service, helpers):
+        result, summary = module._slim_response_create_payload_for_upstream(body, max_bytes=256)
+        assert body == original
+        assert bool(summary) == expected
+        if not expected:
+            assert result == body
+            continue
+        index = items.index(target)
+        changed = cast(list[Any], result["input"])
+        assert changed[index] != target and data not in repr(changed[index])
+        assert {**result, "input": [*changed[:index], target, *changed[index + 1 :]]} == body

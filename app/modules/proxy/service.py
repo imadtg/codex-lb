@@ -28,6 +28,12 @@ from app.core.clients.files import create_file as core_create_file  # noqa: F401
 from app.core.clients.files import finalize_file as core_finalize_file  # noqa: F401
 from app.core.clients.http import lease_http_session as lease_http_session  # noqa: F401
 from app.core.clients.proxy import (
+    _RESPONSE_CREATE_AUDIO_OMISSION_NOTICE as _RESPONSE_CREATE_AUDIO_OMISSION_NOTICE,
+)
+from app.core.clients.proxy import (
+    _RESPONSE_CREATE_FILE_OMISSION_NOTICE as _RESPONSE_CREATE_FILE_OMISSION_NOTICE,
+)
+from app.core.clients.proxy import (
     _RESPONSE_CREATE_IMAGE_OMISSION_NOTICE as _RESPONSE_CREATE_IMAGE_OMISSION_NOTICE,
 )
 from app.core.clients.proxy import (
@@ -557,6 +563,7 @@ from app.modules.proxy._service.streaming.retry import (
 )
 from app.modules.proxy._service.support import (
     _HARD_HTTP_BRIDGE_AFFINITY_KINDS,  # noqa: F401
+    _LOCAL_PROXY_ERROR_CODES,  # noqa: F401
     _REQUEST_TRANSPORT_WEBSOCKET,  # noqa: F401
     _WEBSOCKET_FULL_REPLAY_WAIT_MIN_ITEMS,  # noqa: F401
     _WEBSOCKET_FULL_REPLAY_WAIT_POLL_SECONDS,  # noqa: F401
@@ -667,6 +674,7 @@ from app.modules.proxy._service.websocket.helpers import (
     _clear_websocket_stale_previous_response_cache,  # noqa: F401
     _draining_websocket_request_states,  # noqa: F401
     _find_websocket_request_state_by_response_id,  # noqa: F401
+    _is_response_output_event,  # noqa: F401
     _is_websocket_previous_response_output_item,  # noqa: F401
     _is_websocket_response_create,  # noqa: F401
     _match_websocket_request_state_for_anonymous_event,  # noqa: F401
@@ -2234,27 +2242,6 @@ def _proxy_response_error_code(exc: ProxyResponseError) -> str | None:
     if error is None:
         return None
     return _normalize_error_code(error.code, error.type)
-
-
-_LOCAL_PROXY_ERROR_CODES = frozenset(
-    {
-        "bridge_owner_forward_failed",
-        "bridge_instance_mismatch",
-        "bridge_owner_unreachable",
-        "preferred_account_unavailable",
-        "previous_response_owner_unavailable",
-        "insufficient_image_quota",
-        "ip_forbidden",
-        "no_accounts",
-        "no_plan_support_for_model",
-        "additional_quota_data_unavailable",
-        "no_additional_quota_eligible_accounts",
-        "payload_too_large",
-        "proxy_overloaded",
-        "upstream_request_timeout",
-        "upstream_unavailable",
-    }
-)
 
 
 def _request_log_failure_metadata(
