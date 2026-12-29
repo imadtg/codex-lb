@@ -87,6 +87,7 @@ _ACCOUNT_NEUTRAL_CONTENT_FIELDS = {
 _ANNOTATIONS_FIELD = "annotations"
 _ACCOUNT_NEUTRAL_INPUT_ITEM_FIELDS = {
     "additional_tools": frozenset({"role", "tools", "type"}),
+    "configuration_update": frozenset({"reasoning", "type"}),
     "apply_patch_call": frozenset(
         {
             "call_id",
@@ -134,6 +135,7 @@ _ACCOUNT_NEUTRAL_CLIENT_METADATA_FIELDS = frozenset(
         "session_id",
         "thread_id",
         "turn_id",
+        "parent_turn_id",
         "root_turn_id",
         "ws_request_header_x_openai_internal_codex_responses_lite",
         "x-codex-installation-id",
@@ -236,6 +238,19 @@ def input_prefix_fingerprints(items: Sequence[JsonValue]) -> list[tuple[int, str
     return prefixes
 
 
+def is_codex_all_turns_context_payload(payload: object) -> bool:
+    """Return whether a request payload declares ``reasoning.context == 'all_turns'``."""
+
+    reasoning: object
+    if isinstance(payload, Mapping):
+        reasoning = payload.get("reasoning")
+    else:
+        reasoning = getattr(payload, "reasoning", None)
+    if isinstance(reasoning, Mapping):
+        return reasoning.get("context") == "all_turns"
+    return getattr(reasoning, "context", None) == "all_turns"
+
+
 def project_responses_input_for_account_neutral_fresh_replay(
     input_items: list[JsonValue],
     *,
@@ -243,6 +258,7 @@ def project_responses_input_for_account_neutral_fresh_replay(
     preserve_developer_message_ids: bool = False,
     strip_encrypted_client_tool_calls: bool = False,
     hoisted_instruction_positions: Sequence[int] = (),
+    codex_context_all_turns: bool = False,
 ) -> AccountNeutralReplayProjection | None:
     """Remove known response-owned bookkeeping after durable prefix proof.
 
@@ -263,12 +279,17 @@ def project_responses_input_for_account_neutral_fresh_replay(
     omitted_tool_after_followup = False
     omitted_tool_in_suffix = False
     omitted_tool_after_retained_output = False
-    raw_canonical_lite_developer_index = _canonical_lite_developer_index(input_items, stored_count=stored_count)
+    raw_canonical_lite_developer_index = _canonical_lite_developer_index(
+        input_items,
+        stored_count=stored_count,
+        codex_context_all_turns=codex_context_all_turns,
+    )
     for index, item in enumerate(input_items):
         projected_item = _project_account_neutral_replay_item(
             item,
             preserve_developer_message_ids=preserve_developer_message_ids,
             strip_encrypted_client_tool_calls=strip_encrypted_client_tool_calls,
+            codex_context_all_turns=codex_context_all_turns,
         )
         if index >= stored_count and isinstance(item, dict):
             if projected_item is None and item.get("type") != "reasoning":
@@ -305,7 +326,12 @@ def project_responses_input_for_account_neutral_fresh_replay(
     )
 
 
-def _canonical_lite_developer_index(input_items: list[JsonValue], *, stored_count: int) -> int | None:
+def _canonical_lite_developer_index(
+    input_items: list[JsonValue],
+    *,
+    stored_count: int,
+    codex_context_all_turns: bool = False,
+) -> int | None:
     """Return the raw index of the canonical Responses-Lite developer message.
 
     The canonical shape is an ``additional_tools`` bundle at index 0 whose
@@ -316,20 +342,30 @@ def _canonical_lite_developer_index(input_items: list[JsonValue], *, stored_coun
 
     if (
         stored_count >= 2
-        and _is_canonical_lite_tool_bundle(input_items[0])
+        and _is_canonical_lite_tool_bundle(
+            input_items[0],
+            codex_context_all_turns=codex_context_all_turns,
+        )
         and _is_inline_developer_message(input_items[1])
     ):
         return 1
     return None
 
 
-def _is_canonical_lite_tool_bundle(item: JsonValue) -> bool:
-    return (
-        isinstance(item, dict)
-        and item.get("type") == "additional_tools"
-        and item.get("role") == "developer"
-        and _input_item_has_only_known_fields(item, "additional_tools")
-        and _tools_are_account_neutral(item.get("tools"))
+def _is_canonical_lite_tool_bundle(
+    item: JsonValue,
+    *,
+    codex_context_all_turns: bool = False,
+) -> bool:
+    if not isinstance(item, dict) or item.get("type") != "additional_tools" or item.get("role") != "developer":
+        return False
+    checked_item: Mapping[str, JsonValue] = item
+    if codex_context_all_turns and "id" in item:
+        if not _is_codex_local_item_id(item.get("id"), "at_"):
+            return False
+        checked_item = {key: value for key, value in item.items() if key != "id"}
+    return _input_item_has_only_known_fields(checked_item, "additional_tools") and _tools_are_account_neutral(
+        item.get("tools")
     )
 
 
@@ -342,12 +378,17 @@ def _project_account_neutral_replay_item(
     *,
     preserve_developer_message_ids: bool,
     strip_encrypted_client_tool_calls: bool = False,
+    codex_context_all_turns: bool = False,
 ) -> JsonValue | None:
     if not isinstance(item, dict):
         return item
 
     item_type = item.get("type")
     if preserve_developer_message_ids and item.get("role") == "developer" and item_type != "additional_tools":
+        if codex_context_all_turns and _is_codex_local_item_id(item.get("id"), "msg_"):
+            projected_item = dict(item)
+            projected_item.pop("id", None)
+            return projected_item
         # Classification must see every inline developer-role item before
         # projection can omit response-owned bookkeeping types. The
         # additional_tools bundle is a distinct Responses-Lite input item,
@@ -468,6 +509,7 @@ def responses_input_suffix_retains_prior_output(
     stored_count: int,
     canonical_lite_developer_index: int | None = None,
     allow_same_owner_agent_messages: bool = False,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Prove that a stored input prefix is followed by prior output and new input."""
 
@@ -476,6 +518,7 @@ def responses_input_suffix_retains_prior_output(
     prefix_state = _direct_tool_call_prefix_state(
         input_items[:stored_count],
         canonical_lite_developer_index=canonical_lite_developer_index,
+        codex_context_all_turns=codex_context_all_turns,
     )
     if prefix_state is None:
         return False
@@ -543,6 +586,14 @@ def responses_input_suffix_retains_prior_output(
             fresh_followup_seen = True
             fresh_followup_count += 1
             fresh_followup_is_user_message = item_type in (None, "message") and item.get("role") == "user"
+            continue
+        if codex_context_all_turns and item_type == "configuration_update":
+            if pending_suffix_calls or not _configuration_update_is_account_neutral(item):
+                return False
+            continue
+        if codex_context_all_turns and item.get("role") == "developer" and item_type != "additional_tools":
+            if pending_suffix_calls or not _codex_developer_message_is_transparent(item, item_type=item_type):
+                return False
             continue
         if _fresh_developer_message_is_transparent(item):
             if (
@@ -655,6 +706,7 @@ def responses_input_suffix_matches_pending_tool_calls(
     canonical_lite_developer_index: int | None = None,
     hoisted_instruction_positions: Sequence[int] = (),
     allow_same_owner_agent_messages: bool = False,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Prove the suffix exactly settles the durable prior-response call manifest."""
 
@@ -666,6 +718,7 @@ def responses_input_suffix_matches_pending_tool_calls(
         input_items[:stored_count],
         allow_historical_developer_interleave=True,
         canonical_lite_developer_index=canonical_lite_developer_index,
+        codex_context_all_turns=codex_context_all_turns,
     )
     if prefix_state is None:
         return False
@@ -692,26 +745,44 @@ def responses_input_suffix_matches_pending_tool_calls(
         and _fresh_developer_interleave_is_bounded(suffix, index=1)
     ):
         suffix = [suffix[0], suffix[2]]
+    if codex_context_all_turns:
+        while suffix and isinstance(suffix[-1], dict):
+            tail_item = suffix[-1]
+            tail_type_value = tail_item.get("type")
+            tail_type = tail_type_value if isinstance(tail_type_value, str) else None
+            if (tail_item.get("role") == "developer" and tail_type != "additional_tools") and (
+                _codex_developer_message_is_transparent(tail_item, item_type=tail_type)
+            ):
+                suffix.pop()
+                continue
+            if tail_type == "configuration_update" and _configuration_update_is_account_neutral(tail_item):
+                suffix.pop()
+                continue
+            break
+
     # A goal restart or steer can append user input after a fully settled
     # prior-response tool batch. Prove that batch independently: new input
     # must not stand in for a missing parallel call or interrupt its results.
+    def _is_trailing_followup_item(item: Mapping[str, JsonValue]) -> bool:
+        if _is_fresh_followup_input(item) or (allow_same_owner_agent_messages and _is_same_owner_agent_message(item)):
+            return True
+        if not codex_context_all_turns:
+            return False
+        item_type_value = item.get("type")
+        item_type = item_type_value if isinstance(item_type_value, str) else None
+        if item_type == "configuration_update":
+            return _configuration_update_is_account_neutral(item)
+        return (
+            item.get("role") == "developer"
+            and item_type != "additional_tools"
+            and _codex_developer_message_is_transparent(item, item_type=item_type)
+        )
+
     first_followup = next(
-        (
-            index
-            for index, item in enumerate(suffix)
-            if isinstance(item, dict)
-            and (
-                _is_fresh_followup_input(item)
-                or (allow_same_owner_agent_messages and _is_same_owner_agent_message(item))
-            )
-        ),
+        (index for index, item in enumerate(suffix) if isinstance(item, dict) and _is_trailing_followup_item(item)),
         len(suffix),
     )
-    if not all(
-        isinstance(item, dict)
-        and (_is_fresh_followup_input(item) or (allow_same_owner_agent_messages and _is_same_owner_agent_message(item)))
-        for item in suffix[first_followup:]
-    ):
+    if not all(isinstance(item, dict) and _is_trailing_followup_item(item) for item in suffix[first_followup:]):
         return False
     suffix = suffix[:first_followup]
     if not all(
@@ -723,6 +794,14 @@ def responses_input_suffix_matches_pending_tool_calls(
         return False
     if any(_is_host_automation_heartbeat_input(item) for item in suffix if isinstance(item, dict)):
         return False
+    if codex_context_all_turns:
+        normalized_suffix: list[JsonValue] = []
+        for item in suffix:
+            normalized_item = _strip_codex_context_tool_fields(cast(Mapping[str, JsonValue], item))
+            if normalized_item is None:
+                return False
+            normalized_suffix.append(normalized_item)
+        suffix = normalized_suffix
     if not prefix_pending and not responses_input_items_are_self_contained_fresh_replay(suffix):
         return False
     suffix_calls: dict[str, str] = {}
@@ -762,6 +841,7 @@ def responses_replay_projection_retains_required_context(
     *,
     pending_tool_calls: Mapping[str, str] | None = None,
     allow_same_owner_agent_messages: bool = False,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Prove a projected suffix retains prior output or settles the pending manifest."""
 
@@ -777,6 +857,7 @@ def responses_replay_projection_retains_required_context(
                 pending_tool_calls=pending_tool_calls,
                 canonical_lite_developer_index=replay_projection.canonical_lite_developer_index,
                 allow_same_owner_agent_messages=allow_same_owner_agent_messages,
+                codex_context_all_turns=codex_context_all_turns,
             )
         ):
             return True
@@ -785,17 +866,20 @@ def responses_replay_projection_retains_required_context(
             stored_count=replay_projection.stored_prefix_count,
             canonical_lite_developer_index=replay_projection.canonical_lite_developer_index,
             allow_same_owner_agent_messages=allow_same_owner_agent_messages,
+            codex_context_all_turns=codex_context_all_turns,
         ) and _suffix_settles_pending_tool_manifest(
             replay_projection.input_items,
             stored_count=replay_projection.stored_prefix_count,
             pending_tool_calls=pending_tool_calls,
             canonical_lite_developer_index=replay_projection.canonical_lite_developer_index,
+            codex_context_all_turns=codex_context_all_turns,
         )
     return responses_input_suffix_retains_prior_output(
         replay_projection.input_items,
         stored_count=replay_projection.stored_prefix_count,
         canonical_lite_developer_index=replay_projection.canonical_lite_developer_index,
         allow_same_owner_agent_messages=allow_same_owner_agent_messages,
+        codex_context_all_turns=codex_context_all_turns,
     )
 
 
@@ -805,6 +889,7 @@ def _suffix_settles_pending_tool_manifest(
     stored_count: int,
     pending_tool_calls: Mapping[str, str],
     canonical_lite_developer_index: int | None = None,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Return whether the suffix before the first assistant boundary exactly settles the manifest."""
 
@@ -816,6 +901,7 @@ def _suffix_settles_pending_tool_manifest(
         input_items[:stored_count],
         allow_historical_developer_interleave=True,
         canonical_lite_developer_index=canonical_lite_developer_index,
+        codex_context_all_turns=codex_context_all_turns,
     )
     if prefix_state is None:
         return False
@@ -858,6 +944,7 @@ def _suffix_has_response_owned_prefix_settling_output_ids(
     *,
     prefix_pending: Mapping[str, str],
     pending_tool_calls: Mapping[str, str] | None,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     if (
         len(suffix) == 3
@@ -894,6 +981,14 @@ def _suffix_has_response_owned_prefix_settling_output_ids(
                 )
             )
             and "id" in item
+            and not (
+                codex_context_all_turns
+                and item_type in {"function_call_output", "custom_tool_call_output"}
+                and _is_codex_local_item_id(
+                    item.get("id"),
+                    "fco_" if item_type == "function_call_output" else "ctco_",
+                )
+            )
         ):
             return True
     return False
@@ -904,6 +999,7 @@ def responses_suffix_has_response_owned_prefix_settling_output_ids(
     *,
     stored_count: int,
     pending_tool_calls: Mapping[str, str] | None,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Return whether raw suffix outputs settling pending manifest calls carry response-owned IDs."""
 
@@ -913,6 +1009,7 @@ def responses_suffix_has_response_owned_prefix_settling_output_ids(
         input_items[stored_count:],
         prefix_pending={},
         pending_tool_calls=pending_tool_calls,
+        codex_context_all_turns=codex_context_all_turns,
     )
 
 
@@ -921,6 +1018,7 @@ def responses_input_suffix_has_response_owned_prefix_settling_output_ids(
     *,
     stored_count: int,
     pending_tool_calls: Mapping[str, str] | None,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Return whether raw prefix-settling outputs carry response-owned IDs.
 
@@ -936,7 +1034,12 @@ def responses_input_suffix_has_response_owned_prefix_settling_output_ids(
     prefix_state = _direct_tool_call_prefix_state(
         input_items[:stored_count],
         allow_historical_developer_interleave=True,
-        canonical_lite_developer_index=_canonical_lite_developer_index(input_items, stored_count=stored_count),
+        canonical_lite_developer_index=_canonical_lite_developer_index(
+            input_items,
+            stored_count=stored_count,
+            codex_context_all_turns=codex_context_all_turns,
+        ),
+        codex_context_all_turns=codex_context_all_turns,
     )
     if prefix_state is None:
         return True
@@ -956,6 +1059,7 @@ def responses_input_suffix_has_response_owned_prefix_settling_output_ids(
         input_items[stored_count:],
         prefix_pending=prefix_pending,
         pending_tool_calls=pending_tool_calls,
+        codex_context_all_turns=codex_context_all_turns,
     )
 
 
@@ -1144,6 +1248,7 @@ def _direct_tool_call_prefix_state(
     *,
     allow_historical_developer_interleave: bool = False,
     canonical_lite_developer_index: int | None = None,
+    codex_context_all_turns: bool = False,
 ) -> tuple[deque[tuple[str, str]], set[str]] | None:
     pending_calls: deque[tuple[str, str]] = deque()
     seen_call_ids: set[str] = set()
@@ -1163,17 +1268,29 @@ def _direct_tool_call_prefix_state(
             if pending_calls:
                 return None
             continue
+        if codex_context_all_turns and item_type == "configuration_update":
+            if pending_calls or not _configuration_update_is_account_neutral(item):
+                return None
+            continue
         if item.get("role") == "developer" and item_type != "additional_tools":
-            developer_message_is_transparent = _historical_pending_developer_message_is_transparent(
-                item,
-                item_type=item_type,
-            )
+            if codex_context_all_turns:
+                developer_message_is_transparent = _codex_developer_message_is_transparent(
+                    item,
+                    item_type=item_type,
+                )
+            else:
+                developer_message_is_transparent = _historical_pending_developer_message_is_transparent(
+                    item,
+                    item_type=item_type,
+                )
             # Canonical position is proven by the projection against the
             # original input, not by adjacency inside the projected prefix.
             occupies_canonical_lite_position = (
                 canonical_lite_developer_index is not None and index == canonical_lite_developer_index
             )
-            if developer_message_is_transparent and occupies_canonical_lite_position:
+            if developer_message_is_transparent and (
+                occupies_canonical_lite_position or (codex_context_all_turns and not pending_calls)
+            ):
                 continue
             historical_interleave_is_bounded = (
                 allow_historical_developer_interleave
@@ -1229,6 +1346,51 @@ def _direct_tool_call_prefix_state(
         if _is_nonblank_string(fallthrough_call_id):
             seen_call_ids.add(cast(str, fallthrough_call_id))
     return pending_calls, seen_call_ids
+
+
+def _codex_developer_message_is_transparent(
+    item: Mapping[str, JsonValue],
+    *,
+    item_type: str | None,
+) -> bool:
+    metadata = item.get(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
+    item_id = item.get("id")
+    return (
+        item_type in (None, "message")
+        and ("type" not in item or _is_nonblank_string(item.get("type")))
+        and item.get("role") == "developer"
+        and (item_id is None or _is_codex_local_item_id(item_id, "msg_"))
+        and item.get("phase") is None
+        and item.get("status") in (None, "completed")
+        and (metadata is None or _codex_transcript_metadata_is_account_neutral(metadata))
+        and _input_item_has_only_known_fields(item, item_type)
+        and _message_has_valid_account_neutral_content(item)
+    )
+
+
+def _configuration_update_is_account_neutral(item: Mapping[str, JsonValue]) -> bool:
+    reasoning = item.get("reasoning")
+    return (
+        item.get("type") == "configuration_update"
+        and _input_item_has_only_known_fields(item, "configuration_update")
+        and isinstance(reasoning, dict)
+        and _reasoning_config_is_account_neutral(reasoning)
+    )
+
+
+def _strip_codex_context_tool_fields(item: Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+    candidate = dict(item)
+    item_type = item.get("type")
+    metadata = item.get(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
+    if metadata is not None:
+        if not _codex_transcript_metadata_is_account_neutral(metadata):
+            return None
+        candidate.pop(_INTERNAL_CHAT_MESSAGE_METADATA_FIELD)
+    if item_type in {"function_call", "custom_tool_call"} and "namespace" in item:
+        if not _is_nonblank_string(item["namespace"]):
+            return None
+        candidate.pop("namespace")
+    return candidate
 
 
 def _historical_pending_developer_message_is_transparent(
@@ -1438,7 +1600,8 @@ def _tool_output_is_self_contained(item_type: str, item: Mapping[str, JsonValue]
         isinstance(output, list)
         and bool(output)
         and all(
-            isinstance(part, dict) and _input_content_part_is_self_contained(part, allow_output=False)
+            isinstance(part, dict)
+            and _input_content_part_is_self_contained(part, allow_output=False, allow_empty_text=True)
             for part in output
         )
     )
@@ -1757,6 +1920,8 @@ def _codex_wire_input(payload: Mapping[str, JsonValue], *, omitted_searches: set
         elif pending:
             return None
         if kind in ("reasoning", "compaction", "agent_message"):
+            if kind == "reasoning" and view.get("content") == []:
+                del view["content"]  # Empty provider placeholder, retained on the wire.
             if not _codex_context_is_valid(view):
                 return None
             continue
@@ -1785,30 +1950,34 @@ def _completed_codex_answer(item: JsonValue) -> bool:
 
 
 def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonValue] | None:
-    """Require a complete user/assistant exchange followed by a fresh user turn.
+    """Only transfer self-contained history after a definitive, pre-acceptance refusal.
 
-    The native validator checks the whole envelope and ordered tool pairs.
-    A summary plus a continuation alone cannot establish a portable transcript.
+    The native proof checks the whole envelope, user input, resource references,
+    declarations and every ordered tool pair. An asynchronous agent update may
+    follow the final result. Never manufacture a missing answer or tool output.
     """
     wire = project_codex_unanchored_input(payload)
-    if not wire or not isinstance(wire[-1], dict) or wire[-1].get("role") != "user":
+    if not wire:
         return None
-    # A completed turn must directly precede the follow-up. A much older
-    # answer cannot prove a subsequent compaction or tool turn is complete.
-    if len(wire) < 3 or not _completed_codex_answer(wire[-2]):
+    # Validation may omit local IDs and namespaces. Keep the complete input
+    # across retries, including the original arguments of completed actions.
+    original = cast(list[JsonValue], payload["input"])
+    last = next((x for x in reversed(wire) if isinstance(x, dict) and x.get("type") != "agent_message"), None)
+    if last is not None and _is_one_of(last.get("type"), _TOOL_CALL_TYPE_BY_OUTPUT_TYPE):
+        return original
+    if len(wire) < 3 or not isinstance(wire[-1], dict) or wire[-1].get("role") != "user":
         return None
-    if not any(
+    if not _completed_codex_answer(wire[-2]) or not any(
         isinstance(item, dict) and item.get("role") == "user" and item.get("type") in (None, "message")
         for item in wire[:-2]
     ):
         return None
-    # Plain histories with provider bookkeeping must still go through the
-    # existing account-neutral projection, which removes private reasoning.
-    if not any(isinstance(item, dict) and item.get("type") == "compaction" for item in wire):
-        controls = codex_replay_controls(payload)
-        if controls is None or not responses_payload_is_account_neutral_fresh_replay(controls):
+    # Keep the existing separate handling of provider bookkeeping outside
+    # compacted histories. Native metadata has already been validated above.
+    if not any(isinstance(x, dict) and x.get("type") == "compaction" for x in wire):
+        if any(isinstance(x, dict) and x.get("type") in ("web_search_call", "reasoning") for x in wire):
             return None
-    return wire
+    return original
 
 
 def _unanswered_followup_context(raw: Sequence[JsonValue], stored_count: int, *, native_envelope: bool) -> set[int]:
@@ -1855,6 +2024,7 @@ def durable_resend_retains_required_context(
     pending_tool_calls: Mapping[str, str] | None,
     hoisted_instruction_positions: Sequence[int],
     client_anchored: bool,
+    codex_context_all_turns: bool = False,
 ) -> bool:
     """Classify after fingerprint verification. Never use the proof as wire input."""
     if (
@@ -1871,10 +2041,14 @@ def durable_resend_retains_required_context(
         stored_count=stored_count,
         strip_encrypted_client_tool_calls=True,
         preserve_developer_message_ids=True,
+        codex_context_all_turns=codex_context_all_turns,
         hoisted_instruction_positions=hoisted_instruction_positions,
     )
     return projection is not None and responses_replay_projection_retains_required_context(
-        projection, pending_tool_calls=pending_tool_calls, allow_same_owner_agent_messages=True
+        projection,
+        pending_tool_calls=pending_tool_calls,
+        allow_same_owner_agent_messages=True,
+        codex_context_all_turns=codex_context_all_turns,
     )
 
 
@@ -2073,6 +2247,10 @@ def _codex_context_replay_projection(payload: Mapping[str, JsonValue]) -> dict[s
             "custom_tool_call": "ctc_",
             "custom_tool_call_output": "ctco_",
         }
+        if item_type == "configuration_update":
+            if not _configuration_update_is_account_neutral(item):
+                return None
+            continue
         if item_type in (None, "message", "additional_tools") or item_type in prefixes:
             identifier = item.get("id")
             if identifier not in (None, ""):
@@ -2098,6 +2276,25 @@ def _codex_context_replay_projection(payload: Mapping[str, JsonValue]) -> dict[s
                 if not _is_nonblank_string(item["namespace"]):
                     return None
                 candidate.pop("namespace")
+            if item_type in (None, "message") and item.get("role") == "assistant":
+                content = item.get("content")
+                if isinstance(content, list):
+                    projected_content: list[JsonValue] = []
+                    for part in content:
+                        if isinstance(part, dict) and part.get("type") == "output_text":
+                            part_copy = dict(part)
+                            if "annotations" in part_copy:
+                                if part_copy["annotations"] != []:
+                                    return None
+                                part_copy.pop("annotations")
+                            if "logprobs" in part_copy:
+                                if part_copy["logprobs"] not in (None, []):
+                                    return None
+                                part_copy.pop("logprobs")
+                            projected_content.append(part_copy)
+                        else:
+                            projected_content.append(part)
+                    candidate["content"] = projected_content
         items.append(candidate)
     projected["input"] = items
     return projected
@@ -2114,7 +2311,12 @@ def _is_codex_local_item_id(value: JsonValue, prefix: str) -> bool:
 
 
 def _codex_transcript_metadata_is_account_neutral(value: JsonValue) -> bool:
-    if not isinstance(value, dict) or not set(value) <= {"turn_id", "create_time", "content_item_kinds"}:
+    if not isinstance(value, dict) or not set(value) <= {
+        "turn_id",
+        "create_time",
+        "content_item_kinds",
+        "content_item_metadata",
+    }:
         return False
     if "turn_id" in value and not _is_nonblank_string(value["turn_id"]):
         return False
@@ -2128,6 +2330,23 @@ def _codex_transcript_metadata_is_account_neutral(value: JsonValue) -> bool:
         kinds = value["content_item_kinds"]
         if not isinstance(kinds, list) or not kinds or not all(_is_nonblank_string(kind) for kind in kinds):
             return False
+    if "content_item_metadata" in value:
+        entries = value["content_item_metadata"]
+        if not isinstance(entries, list) or not entries:
+            return False
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"provenance"}:
+                return False
+            provenance = entry["provenance"]
+            if not isinstance(provenance, dict) or not provenance:
+                return False
+            for key, prov_value in provenance.items():
+                if not _is_nonblank_string(key):
+                    return False
+                if not (isinstance(prov_value, bool) or _is_nonblank_string(prov_value)):
+                    return False
+            if _contains_account_scoped_input_state(entry):
+                return False
     return True
 
 
@@ -2402,13 +2621,16 @@ def _input_content_part_is_self_contained(
     part: Mapping[str, JsonValue],
     *,
     allow_output: bool,
+    allow_empty_text: bool = False,
 ) -> bool:
     part_type = part.get("type")
     if not _is_one_of(part_type, _ACCOUNT_NEUTRAL_MESSAGE_CONTENT_TYPES):
         return False
     if any(key not in _ACCOUNT_NEUTRAL_CONTENT_FIELDS[cast(str, part_type)] for key in part):
         return False
-    if part_type in {"input_text", "text"} or (allow_output and part_type == "output_text"):
+    if part_type in {"input_text", "text"}:
+        return isinstance(part.get("text"), str) if allow_empty_text else _is_nonblank_string(part.get("text"))
+    if allow_output and part_type == "output_text":
         return _is_nonblank_string(part.get("text"))
     if allow_output and part_type == "refusal":
         return _is_nonblank_string(part.get("refusal"))

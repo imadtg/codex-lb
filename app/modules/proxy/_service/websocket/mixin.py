@@ -1388,6 +1388,12 @@ async def _process_upstream_websocket_transport_end(
     # already-sent response.create was accepted. Keep it account-neutral and
     # terminal: replay here could duplicate work, billing, or tool side effects.
     account_neutral = is_account_neutral_websocket_error_code(message_error_code)
+    # An ending without an upstream close frame is transport evidence, not
+    # account evidence. It only skips the health write; replay is unchanged.
+    frameless_drop = getattr(message, "transport_ended", False) and _facade()._is_account_neutral_transport_drop(
+        message.close_code,
+        close_frame_received=getattr(message, "close_frame_received", False),
+    )
     if account_neutral or payload_too_large_close:
         if any(state.last_downstream_sequence_number is not None for state in reader_owned):
             replay_refusal_reasons.append("sequenced_downstream_frame")
@@ -1451,7 +1457,7 @@ async def _process_upstream_websocket_transport_end(
         client_send_lock=client_send_lock,
         response_create_gate=response_create_gate,
         downstream_activity=downstream_activity,
-        penalize_account=not account_neutral and not payload_too_large_close,
+        penalize_account=not account_neutral and not payload_too_large_close and not frameless_drop,
         suppress_sequenced_downstream_errors=sequenced_downstream_replay_refused,
     )
     # A terminal receive can race the outer session cleanup, especially when
@@ -1659,6 +1665,8 @@ class _WebSocketMixin:
         upstream_account_id: str | None = None
         downstream_activity = _DownstreamWebSocketActivity(clock=clock)
         replay_request_state: _WebSocketRequestState | None = None
+        deferred_prepared_request: _PreparedWebSocketRequest | None = None
+        active_deferred_prepared_request: _PreparedWebSocketRequest | None = None
         request_state_to_fail: _WebSocketRequestState | None = None
         request_state_failure_task: asyncio.Task[None] | None = None
         account_lease_release_task: asyncio.Task[None] | None = None
@@ -1761,28 +1769,85 @@ class _WebSocketMixin:
             upstream_control.replay_request_state = None
             return reader_replay
 
+        async def retire_completed_upstream_reader() -> None:
+            """Harvest a finished reader before another request can dispatch."""
+
+            nonlocal account, replay_request_state, upstream, upstream_control, upstream_reader
+            if upstream_reader is None or not upstream_reader.done():
+                return
+            try:
+                await upstream_reader
+            except asyncio.CancelledError:
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelling():
+                    raise
+            if replay_request_state is None and upstream_control is not None:
+                replay_request_state = upstream_control.replay_request_state
+            upstream_reader = None
+            upstream_control = None
+            if upstream is not None:
+                try:
+                    await upstream.close()
+                except Exception:
+                    _facade().logger.debug("Failed to close upstream websocket", exc_info=True)
+            upstream = None
+            await release_current_account_lease()
+            account = None
+
+        def defer_prepared_request_for_replay(prepared_request: _PreparedWebSocketRequest | None) -> bool:
+            nonlocal deferred_prepared_request
+            if replay_request_state is None or prepared_request is None:
+                return False
+            if (
+                deferred_prepared_request is not None
+                and deferred_prepared_request.request_state is not prepared_request.request_state
+            ):
+                raise RuntimeError("Direct websocket already owns a deferred prepared request")
+            deferred_prepared_request = prepared_request
+            return True
+
+        def detach_deferred_prepared_request(request_state: _WebSocketRequestState) -> None:
+            nonlocal active_deferred_prepared_request, deferred_prepared_request
+            if deferred_prepared_request is not None and deferred_prepared_request.request_state is request_state:
+                deferred_prepared_request = None
+            if (
+                active_deferred_prepared_request is not None
+                and active_deferred_prepared_request.request_state is request_state
+            ):
+                active_deferred_prepared_request = None
+
+        async def settle_deferred_prepared_request() -> None:
+            nonlocal active_deferred_prepared_request, deferred_prepared_request
+            prepared_request = deferred_prepared_request
+            if prepared_request is None:
+                prepared_request = active_deferred_prepared_request
+            active_deferred_prepared_request = None
+            deferred_prepared_request = None
+            if prepared_request is None:
+                return
+            request_state = prepared_request.request_state
+            try:
+                await proxy._release_websocket_request_state_reservation(request_state)
+            except Exception:
+                _facade().logger.warning(
+                    "Failed to release deferred websocket request reservation during cleanup",
+                    exc_info=True,
+                )
+            try:
+                await _release_websocket_response_create_gate(
+                    request_state,
+                    response_create_gate,
+                    scheduler=scheduler_for(proxy),
+                )
+            except Exception:
+                _facade().logger.warning(
+                    "Failed to release deferred websocket response-create ownership during cleanup",
+                    exc_info=True,
+                )
+
         try:
             while True:
-                if upstream_reader is not None and upstream_reader.done():
-                    try:
-                        await upstream_reader
-                    except asyncio.CancelledError:
-                        current_task = asyncio.current_task()
-                        if current_task is not None and current_task.cancelling():
-                            raise
-                        pass
-                    if replay_request_state is None and upstream_control is not None:
-                        replay_request_state = upstream_control.replay_request_state
-                    upstream_reader = None
-                    upstream_control = None
-                    if upstream is not None:
-                        try:
-                            await upstream.close()
-                        except Exception:
-                            _facade().logger.debug("Failed to close upstream websocket", exc_info=True)
-                    upstream = None
-                    await release_current_account_lease()
-                    account = None
+                await retire_completed_upstream_reader()
 
                 text_data: str | None = None
                 bytes_data: bytes | None = None
@@ -1790,6 +1855,7 @@ class _WebSocketMixin:
                 request_state_registered = False
                 request_affinity = _AffinityPolicy()
                 payload: dict[str, JsonValue] | None = None
+                prepared_request: _PreparedWebSocketRequest | None = None
 
                 if replay_request_state is not None:
                     request_state = replay_request_state
@@ -1820,6 +1886,7 @@ class _WebSocketMixin:
                         continue
                     payload = _parse_websocket_payload(text_data)
                     if payload is None:
+                        detach_deferred_prepared_request(request_state)
                         await proxy._release_websocket_request_state_reservation(request_state)
                         await proxy._emit_websocket_terminal_error(
                             websocket,
@@ -1851,6 +1918,22 @@ class _WebSocketMixin:
                     # A terminal security event released the create gate and
                     # account admission.  Leave that replay unregistered so the
                     # normal block below reacquires both before queue and send.
+                elif deferred_prepared_request is not None:
+                    prepared_request = deferred_prepared_request
+                    active_deferred_prepared_request = prepared_request
+                    deferred_prepared_request = None
+                    request_state = prepared_request.request_state
+                    request_affinity = prepared_request.affinity_policy
+                    text_data = prepared_request.text_data
+                    payload = _parse_websocket_payload(text_data)
+                    if payload is None:
+                        await proxy._release_websocket_request_state_reservation(request_state)
+                        await _release_websocket_response_create_gate(
+                            request_state,
+                            response_create_gate,
+                            scheduler=scheduler_for(proxy),
+                        )
+                        raise RuntimeError("Deferred direct websocket request payload is invalid")
                 else:
                     downstream_idle_timeout_seconds = runtime_settings.proxy_downstream_websocket_idle_timeout_seconds
                     if shutdown_state.is_draining() and not await _websocket_has_active_drain_work(
@@ -2145,26 +2228,14 @@ class _WebSocketMixin:
                                     )
                                 continue
 
-                if upstream_reader is not None and upstream_reader.done():
-                    try:
-                        await upstream_reader
-                    except asyncio.CancelledError:
-                        current_task = asyncio.current_task()
-                        if current_task is not None and current_task.cancelling():
-                            raise
-                        pass
-                    if replay_request_state is None and upstream_control is not None:
-                        replay_request_state = upstream_control.replay_request_state
-                    upstream_reader = None
-                    upstream_control = None
-                    if upstream is not None:
-                        try:
-                            await upstream.close()
-                        except Exception:
-                            _facade().logger.debug("Failed to close upstream websocket", exc_info=True)
-                    upstream = None
-                    await release_current_account_lease()
-                    account = None
+                await retire_completed_upstream_reader()
+
+                # The reader may finish while request preparation or owner
+                # lookup is still awaiting. Keep the prepared request behind
+                # the replay before entering admission, even though the
+                # reader task has already been harvested above.
+                if defer_prepared_request_for_replay(prepared_request):
+                    continue
 
                 if (
                     request_state is not None
@@ -2185,6 +2256,9 @@ class _WebSocketMixin:
                     upstream = None
                     await release_current_account_lease()
                     account = None
+
+                if defer_prepared_request_for_replay(prepared_request):
+                    continue
 
                 if request_state is not None and (
                     request_state.previous_response_id is not None
@@ -2713,7 +2787,8 @@ class _WebSocketMixin:
                             request_state=request_state,
                             error_code=error_code,
                             error_message=error_message,
-                            error_type="server_error",
+                            error_type=USAGE_LIMIT_REACHED if error_code == USAGE_LIMIT_REACHED else "server_error",
+                            resets_at=ownership_selection.resets_at,
                             downstream_activity=downstream_activity,
                         )
                         request_state = None
@@ -2729,12 +2804,80 @@ class _WebSocketMixin:
                             api_key=response_create_request_state.api_key or api_key,
                             surface="websocket",
                         )
-                        await proxy._acquire_request_state_response_create_admission(
-                            response_create_request_state,
-                            response_create_gate=response_create_gate,
-                        )
+                        scheduler = scheduler_for(proxy)
+                        if upstream_reader is None:
+                            await proxy._acquire_request_state_response_create_admission(
+                                response_create_request_state,
+                                response_create_gate=response_create_gate,
+                            )
+                        else:
+                            admission_task = scheduler.create_task(
+                                proxy._acquire_request_state_response_create_admission(
+                                    response_create_request_state,
+                                    response_create_gate=response_create_gate,
+                                ),
+                                name="proxy-websocket-response-create-admission",
+                            )
+                            try:
+                                completed_waiters, _ = await scheduler.wait(
+                                    {admission_task, upstream_reader},
+                                    return_when=asyncio.FIRST_COMPLETED,
+                                )
+                                if upstream_reader in completed_waiters:
+                                    await retire_completed_upstream_reader()
+                                    if replay_request_state is not None:
+                                        if not admission_task.done():
+                                            await _facade()._await_cancelled_task(
+                                                admission_task,
+                                                label="proxy websocket response-create admission",
+                                                scheduler=scheduler,
+                                            )
+                                        else:
+                                            try:
+                                                await admission_task
+                                            except ProxyResponseError as exc:
+                                                error = _parse_openai_error(exc.payload)
+                                                error_code = _normalize_error_code(
+                                                    error.code if error else None,
+                                                    error.type if error else None,
+                                                )
+                                                if error_code != "response_create_gate_timeout":
+                                                    raise
+                                            else:
+                                                await _release_websocket_response_create_gate(
+                                                    response_create_request_state,
+                                                    response_create_gate,
+                                                    scheduler=scheduler,
+                                                )
+                                        if defer_prepared_request_for_replay(prepared_request):
+                                            continue
+                                await admission_task
+                                await retire_completed_upstream_reader()
+                                if defer_prepared_request_for_replay(prepared_request):
+                                    await _release_websocket_response_create_gate(
+                                        response_create_request_state,
+                                        response_create_gate,
+                                        scheduler=scheduler,
+                                    )
+                                    continue
+                            finally:
+                                if not admission_task.done():
+                                    try:
+                                        await _facade()._await_cancelled_task(
+                                            admission_task,
+                                            label="proxy websocket response-create admission",
+                                            scheduler=scheduler,
+                                        )
+                                    except Exception:
+                                        _facade().logger.warning(
+                                            "Response-create admission failed during websocket handoff cleanup",
+                                            exc_info=True,
+                                        )
+                                elif not admission_task.cancelled():
+                                    admission_task.exception()
                         async with pending_lock:
                             pending_requests.append(response_create_request_state)
+                            detach_deferred_prepared_request(response_create_request_state)
                             if downstream_activity.disconnected:
                                 # The idle reader may close while preparation or
                                 # admission waits. Keep cleanup ownership, but
@@ -2765,6 +2908,7 @@ class _WebSocketMixin:
                             payload = None
                             continue
                     except ProxyResponseError as exc:
+                        detach_deferred_prepared_request(response_create_request_state)
                         error = _parse_openai_error(exc.payload)
                         error_code = _normalize_error_code(
                             error.code if error else None,
@@ -2798,6 +2942,7 @@ class _WebSocketMixin:
                         )
                         continue
                     except asyncio.CancelledError:
+                        detach_deferred_prepared_request(response_create_request_state)
                         await proxy._release_websocket_request_state_reservation(response_create_request_state)
                         if request_state_registered:
                             async with pending_lock:
@@ -2810,6 +2955,7 @@ class _WebSocketMixin:
                         )
                         raise
                     except Exception:
+                        detach_deferred_prepared_request(response_create_request_state)
                         await proxy._release_websocket_request_state_reservation(response_create_request_state)
                         if request_state_registered:
                             async with pending_lock:
@@ -3598,6 +3744,7 @@ class _WebSocketMixin:
                             exc_info=True,
                         )
                     request_state_failure_task = None
+                await settle_deferred_prepared_request()
                 if replay_request_state is None and upstream_control is not None:
                     replay_request_state = upstream_control.replay_request_state
                     upstream_control.replay_request_state = None
@@ -4839,7 +4986,11 @@ class _WebSocketMixin:
             # last connection failure from the caller's failover loop.
             raise _WebSocketConnectFailureEmitted
         if require_preferred_account and preferred_account_id is not None:
-            if error_code == ACCOUNT_USAGE_LIMIT_REACHED_ERROR_CODE or _facade()._is_local_account_cap_code(error_code):
+            if (
+                (error_code == USAGE_LIMIT_REACHED and selection.exhausted_owner_id == preferred_account_id)
+                or error_code == ACCOUNT_USAGE_LIMIT_REACHED_ERROR_CODE
+                or _facade()._is_local_account_cap_code(error_code)
+            ):
                 status_code, error_payload = selection_failure_response(selection)
                 await proxy._emit_websocket_connect_failure(
                     websocket,
@@ -7935,6 +8086,9 @@ class _WebSocketMixin:
                     error_type=request_error_type,
                     response_id=_websocket_downstream_response_id(request_state),
                     error_param=request_error_param,
+                    resets_at=request_state.error_resets_at_override
+                    if request_error_code == USAGE_LIMIT_REACHED
+                    else None,
                 )
             )
             # A liveness claimant revokes pre-consumer sibling queues while it
@@ -8149,6 +8303,7 @@ class _WebSocketMixin:
         error_message: str,
         error_type: str = "server_error",
         error_param: OpenAIErrorParam | JsonValue | None = None,
+        resets_at: int | None = None,
         downstream_activity: _DownstreamWebSocketActivity | None = None,
     ) -> None:
         proxy = cast(_WebSocketServiceProtocol, self)
@@ -8166,6 +8321,7 @@ class _WebSocketMixin:
             error_type=error_type,
             response_id=_websocket_downstream_response_id(request_state),
             error_param=error_param,
+            resets_at=resets_at if error_code == USAGE_LIMIT_REACHED else None,
         )
         response_create_gate = request_state.response_create_gate
         if response_create_gate is not None:

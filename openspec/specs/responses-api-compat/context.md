@@ -897,3 +897,9 @@ On ordinary HTTP bridge resends, look for plain updates before projecting away I
 ## Silent bridge startup
 
 The admission-ready signal distinguishes a provider that has yet to answer from preflight work with its own cleanup deadline. The public bridge can spend the remainder of the first heartbeat interval waiting on the original read. If the interval expires, send the due SSE comment at handoff. Forwarded acknowledgements still transfer reservation cleanup separately. See [slow account refusals](../../../docs/virtual-account.md#slow-account-refusals).
+
+### Reproducing availability failures
+
+The [combined-account contract](spec.md#requirement-compare-concrete-environments-with-the-combined-account) separates dispatch permission from evidence about the pool. For example, an explicit response ID may require an exhausted owner. A healthy peer cannot receive that ID. If all eligible members have measured closures, the client can still learn when the pool first reopens. An unmeasured outage does not establish a reset.
+
+The [offline lab](../../../docs/virtual-account.md#testing-environmental-changes-and-client-reuse) compares scheduled events at actual request boundaries. Replaying with and without an intervening refresh can expose stale discovery even when the modeled quota is identical. It records generated inputs and outcome classes. Real prompts and credentials stay outside the replay corpus.

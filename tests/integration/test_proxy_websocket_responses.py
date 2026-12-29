@@ -79,6 +79,7 @@ from app.modules.proxy.capability_routing import (
 from app.modules.proxy.load_balancer import SECURITY_WORK_AUTHORIZED_ACCOUNTS_EXHAUSTED
 from app.modules.proxy.sticky_repository import StickySessionsRepository
 from app.modules.usage.authorization import OwnerAuthorization, OwnerAuthorizationKind
+from app.modules.usage.repository import UsageRepository
 
 pytestmark = pytest.mark.integration
 
@@ -201,6 +202,8 @@ class _FakeUpstreamMessage:
         close_code: int | None = None,
         error: str | None = None,
         error_code: str | None = None,
+        close_frame_received: bool = False,
+        transport_ended: bool = False,
     ) -> None:
         self.kind = kind
         self.text = text
@@ -208,6 +211,8 @@ class _FakeUpstreamMessage:
         self.close_code = close_code
         self.error = error
         self.error_code = error_code
+        self.close_frame_received = close_frame_received
+        self.transport_ended = transport_ended
 
 
 class _FakeUpstreamWebSocket:
@@ -919,6 +924,90 @@ def _websocket_response_create(text: str) -> dict[str, object]:
         "input": text,
         "stream": True,
     }
+
+
+@pytest.mark.parametrize("path", ["/backend-api/codex/responses", "/v1/responses"])
+def test_websocket_pinned_owner_preserves_pool_usage_exhaustion(app_instance, monkeypatch, path):
+    owner = "acct_ws_quota_owner"
+    reset_at = int(time.time()) + 3600
+
+    async def seed_owner():
+        await _seed_subagent_ws_accounts(owner)
+        async with SessionLocal() as session:
+            await session.execute(
+                update(Account)
+                .where(Account.id == owner)
+                .values(status=AccountStatus.QUOTA_EXCEEDED, reset_at=reset_at)
+            )
+            await UsageRepository(session).add_entry(
+                owner, 100.0, window="primary", window_minutes=300, reset_at=reset_at
+            )
+
+    asyncio.run(seed_owner())
+    with TestClient(app_instance, client=("127.0.0.1", 50000)) as client:
+        service = get_proxy_service_for_app(app_instance)
+        service._remember_websocket_previous_response_owner(
+            previous_response_id="resp_ws_quota", api_key_id=None, account_id=owner
+        )
+        connect = AsyncMock(side_effect=AssertionError("exhausted owner must not dispatch"))
+        monkeypatch.setattr(service, "_open_upstream_websocket_with_budget", connect)
+        with client.websocket_connect("ws://localhost" + path) as websocket:
+            websocket.send_json({**_websocket_response_create("continue"), "previous_response_id": "resp_ws_quota"})
+            event = websocket.receive_json()
+
+    connect.assert_not_awaited()
+    assert event["type"] == "error"
+    assert event["status"] == 429, event
+    assert event["error"]["type"] == event["error"]["code"] == "usage_limit_reached"
+    assert event["error"]["resets_at"] == reset_at
+
+
+@pytest.mark.parametrize("path", ["/backend-api/codex/responses", "/v1/responses"])
+def test_reused_websocket_pinned_owner_preserves_pool_usage_exhaustion(app_instance, monkeypatch, path):
+    owner = "acct_ws_reuse_quota"
+    reset_at = int(time.time()) + 3600
+
+    async def exhaust_owner():
+        async with SessionLocal() as session:
+            await session.execute(
+                update(Account)
+                .where(Account.id == owner)
+                .values(status=AccountStatus.QUOTA_EXCEEDED, reset_at=reset_at)
+            )
+            await UsageRepository(session).add_entry(
+                owner, 100.0, window="secondary", window_minutes=10_080, reset_at=reset_at
+            )
+
+    asyncio.run(_seed_subagent_ws_accounts(owner))
+    upstream = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[
+            _websocket_response_batch("resp_ws_before_quota"),
+            _websocket_response_batch("unexpected"),
+        ],
+    )
+    cache = SimpleNamespace(get=AsyncMock(return_value=_websocket_settings(routing_strategy="weekly_first")))
+    monkeypatch.setattr(proxy_module, "get_settings_cache", lambda: cache)
+    with TestClient(app_instance, client=("127.0.0.1", 50000)) as client:
+        service = get_proxy_service_for_app(app_instance)
+        connect = AsyncMock(return_value=(SimpleNamespace(id=owner, security_work_authorized=False), upstream))
+        monkeypatch.setattr(service, "_connect_proxy_websocket", connect)
+        with client.websocket_connect("ws://localhost" + path) as websocket:
+            websocket.send_json(_websocket_response_create("first"))
+            assert websocket.receive_json()["type"] == "response.created"
+            assert websocket.receive_json()["type"] == "response.completed"
+            asyncio.run(exhaust_owner())
+            websocket.send_json(
+                {**_websocket_response_create("continue"), "previous_response_id": "resp_ws_before_quota"}
+            )
+            event = websocket.receive_json()
+
+    connect.assert_awaited_once()
+    assert len(upstream.sent_text) == 1
+    assert event["type"] == "response.failed", event
+    error = event["response"]["error"]
+    assert error["code"] == error["type"] == "usage_limit_reached", error
+    assert error["resets_at"] == reset_at
 
 
 def test_backend_responses_websocket_preserves_recorded_previous_response_account_owner(
@@ -7369,6 +7458,41 @@ def test_backend_responses_websocket_trims_replayed_tool_call_items_with_previou
     sent_payload = json.loads(fake_upstream.sent_text[0])
     assert sent_payload["previous_response_id"] == "resp_prev_tool_call"
     assert sent_payload["input"] == expected_input
+
+
+@pytest.mark.parametrize("route", ["/backend-api/codex/responses", "/v1/responses"])
+def test_websocket_preserves_visualization_state_on_explicit_followup(app_instance, monkeypatch, route):
+    upstream = _SequencedUpstreamWebSocket(
+        [],
+        deferred_message_batches=[
+            _websocket_response_batch("resp_visual_1"),
+            _websocket_response_batch("resp_visual_2"),
+        ],
+    )
+    account = SimpleNamespace(id="acct_ws_visualization", security_work_authorized=False)
+    _install_pinned_websocket(monkeypatch, account=account, upstreams=lambda: upstream)
+
+    call_id = "visualization_state_example"
+    items = [
+        {"type": "function_call", "name": "untrusted_input", "call_id": call_id, "arguments": "{}"},
+        {"type": "function_call_output", "call_id": call_id, "output": "{}"},
+        {"role": "user", "content": [{"type": "input_text", "text": "continue"}]},
+    ]
+    first = _websocket_response_create("start")
+    with TestClient(app_instance) as client, client.websocket_connect(route) as websocket:
+        websocket.send_json(first)
+        assert websocket.receive_json()["type"] == "response.created"
+        completed = websocket.receive_json()
+        assert completed["type"] == "response.completed"
+        anchor = completed["response"]["id"]
+        websocket.send_json({**first, "previous_response_id": anchor, "input": items})
+        assert websocket.receive_json()["type"] == "response.created"
+        assert websocket.receive_json()["type"] == "response.completed"
+
+    assert len(upstream.sent_text) == 2
+    followup = json.loads(upstream.sent_text[1])
+    assert followup["previous_response_id"] == anchor
+    assert followup["input"] == items
 
 
 def test_backend_responses_websocket_session_anchor_trims_replayed_completed_outputs(
@@ -20221,3 +20345,77 @@ def test_backend_responses_websocket_preserves_developer_messages_in_non_lite_pr
     assert sent_payloads[0]["input"] == [reference_developer]
     assert sent_payloads[1]["previous_response_id"] == "resp_nonlite_prewarm"
     assert sent_payloads[1]["input"] == [question_user]
+
+
+@pytest.mark.parametrize("path", ["/backend-api/codex/responses", "/v1/responses"])
+@pytest.mark.parametrize(
+    ("ending", "penalized"),
+    [
+        (_FakeUpstreamMessage("error", error="no close frame received or sent", transport_ended=True), False),
+        (_FakeUpstreamMessage("close", close_code=1006, transport_ended=True), False),
+        (_FakeUpstreamMessage("close", close_code=1000, transport_ended=True), False),
+        (_FakeUpstreamMessage("close", close_code=1011, close_frame_received=True, transport_ended=True), True),
+        (_FakeUpstreamMessage("error", error="protocol error"), True),
+    ],
+    ids=["no-close-frame", "synthetic-1006", "eof-1000", "upstream-1011", "protocol-error"],
+)
+def test_direct_websocket_frameless_drop_after_output_is_account_neutral(
+    app_instance, monkeypatch, path, ending, penalized
+):
+    created = {"type": "response.created", "response": {"id": "resp_ws_drop", "status": "in_progress"}}
+    delta = {"type": "response.output_text.delta", "response_id": "resp_ws_drop", "delta": "hi"}
+    upstream = _FakeUpstreamWebSocket(
+        [
+            _FakeUpstreamMessage("text", text=json.dumps(created)),
+            _FakeUpstreamMessage("text", text=json.dumps(delta)),
+            ending,
+        ]
+    )
+    stream_errors: list[str] = []
+    connects: list[str] = []
+    log_calls: list[dict[str, object]] = []
+
+    class _FakeSettingsCache:
+        async def get(self):
+            return _websocket_settings()
+
+    async def allow_firewall(_websocket):
+        return None
+
+    async def allow_proxy_api_key(_authorization: str | None, *, request: object | None = None):
+        return None
+
+    async def fake_connect_proxy_websocket(self, headers, **_kwargs):
+        del self, headers
+        connects.append("acct_ws_drop")
+        # Account-health writes only happen for real ``Account`` rows.
+        return Account(id="acct_ws_drop"), upstream
+
+    async def spy_handle_stream_error(self, account, error, code, *args, **kwargs):
+        del self, account, error, args, kwargs
+        stream_errors.append(code)
+
+    async def fake_write_request_log(self, **kwargs):
+        del self
+        log_calls.append(kwargs)
+
+    monkeypatch.setattr(proxy_api_module, "_websocket_firewall_denial_response", allow_firewall)
+    monkeypatch.setattr(proxy_api_module, "validate_proxy_api_key_authorization", allow_proxy_api_key)
+    monkeypatch.setattr(proxy_module, "get_settings_cache", lambda: _FakeSettingsCache())
+    monkeypatch.setattr(proxy_module.ProxyService, "_connect_proxy_websocket", fake_connect_proxy_websocket)
+    monkeypatch.setattr(proxy_module.ProxyService, "_handle_stream_error", spy_handle_stream_error)
+    monkeypatch.setattr(proxy_module.ProxyService, "_write_request_log", fake_write_request_log)
+
+    request = {"type": "response.create", "model": "gpt-5.4", "instructions": "", "input": [], "stream": True}
+    with TestClient(app_instance) as client:
+        with client.websocket_connect(path) as websocket:
+            websocket.send_text(json.dumps(request))
+            events = [json.loads(websocket.receive_text())]
+            while events[-1]["type"] not in ("response.failed", "error"):
+                events.append(json.loads(websocket.receive_text()))
+
+    assert events[-1]["response"]["error"]["code"] == "stream_incomplete"
+    assert [call["error_code"] for call in log_calls] == ["stream_incomplete"]
+    assert connects == ["acct_ws_drop"]
+    assert len(upstream.sent_text) == 1
+    assert stream_errors == (["stream_incomplete"] if penalized else [])

@@ -228,10 +228,10 @@ from app.modules.proxy.ring_membership import (
     RING_STALE_THRESHOLD_SECONDS,
     RingMembershipService,
 )
-from app.modules.proxy.selection_errors import selection_failure_response
+from app.modules.proxy.selection_errors import USAGE_LIMIT_REACHED, selection_failure_response
 
 if TYPE_CHECKING:
-    from app.modules.proxy.load_balancer import AccountLease, LoadBalancer
+    from app.modules.proxy.load_balancer import AccountLease, AccountSelection, LoadBalancer
 
 logger = logging.getLogger("app.modules.proxy.service")
 _TASK_CANCEL_TIMEOUT_SECONDS = 1.0
@@ -1270,7 +1270,7 @@ _HTTP_BRIDGE_IMAGE_REQUEST_MAX_FRAME_BYTES: Final = 64 * 1024 * 1024
 # Admission verdicts for the routing gate. ``unsupported`` keeps the blanket
 # image bypass (fail-closed shapes and the explicit rollback);
 # ``image_too_large`` is shape-valid but over the per-image decoded budget
-# and MUST surface the explicit client error instead of any bypass;
+# and bypasses the bridge to upstream HTTP instead of returning a local 400;
 # ``admitted`` rides the bridge subject to the complete-frame budget.
 _HTTP_BRIDGE_INLINE_IMAGE_UNSUPPORTED: Final = "unsupported"
 _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE: Final = "image_too_large"
@@ -1321,22 +1321,6 @@ async def _open_http_bridge_upstream_with_budget(
             "max_message_bytes": _http_bridge_upstream_max_message_bytes(),
         },
     )
-
-
-def _inline_image_too_large_error_envelope(max_decoded_image_bytes: int) -> OpenAIErrorEnvelope:
-    """Explicit per-image oversize rejection (HTTP 400, non-retryable)."""
-    payload = openai_error(
-        "payload_too_large",
-        (
-            "inline input_image is too large for the upstream websocket "
-            f"({max_decoded_image_bytes} decoded bytes > "
-            f"{_HTTP_BRIDGE_INLINE_IMAGE_MAX_DECODED_BYTES} bytes). "
-            "Reduce the image size below the per-image budget."
-        ),
-        error_type="invalid_request_error",
-    )
-    payload["error"]["param"] = "input"
-    return payload
 
 
 def _inline_data_image_url_verdict(image_url: object) -> tuple[str, int]:
@@ -1395,8 +1379,7 @@ def _json_value_inline_image_verdict(
     ride in behind it. Aggregation precedence: any unsupported shape anywhere
     wins (the whole request keeps the blanket image bypass — external URLs
     genuinely need the raw path); otherwise any over-budget image makes the
-    request ``image_too_large`` (the explicit 400, never a size-driven
-    bypass).
+    request ``image_too_large`` (bypasses the bridge and forces upstream HTTP).
     """
     unsupported = any_unsupported
     largest = max_decoded_image_bytes
@@ -1446,9 +1429,9 @@ def _inline_input_image_request_admission(payload: ResponsesRequest) -> _HTTPBri
     every part anywhere in the input is then classified by
     ``_json_value_inline_image_verdict``. The frame budget is deliberately
     NOT consulted here: the routing gate needs the shape/size verdict alone so
-    an over-budget image request can fail with the explicit
-    ``payload_too_large`` error instead of silently bypassing to raw HTTP,
-    while an unsupported shape keeps the bypass regardless of size. The walk
+    an over-budget image request bypasses the bridge and forces upstream HTTP,
+    while an unsupported shape keeps the ordinary bypass regardless of size.
+    The walk
     is one pass over the input plus a strict decode of every at-bound segment
     (a transient allocation bounded by the largest segment, ~5 MB at a time);
     the payload itself is bounded by the 128 MiB HTTP ingress, so the walk is
@@ -2406,7 +2389,25 @@ def _trim_http_bridge_previous_response_input_items(input_items: list[JsonValue]
         return replay_safe_input_items
     if not _http_bridge_tool_search_pairs_are_self_contained(input_items, first_output_index):
         return replay_safe_input_items
-    return replay_safe_input_items[first_output_index:]
+    return _trim_replayed_prefix(replay_safe_input_items, first_output_index)
+
+
+def _trim_replayed_prefix(items: list[JsonValue], first_output_index: int) -> list[JsonValue]:
+    # Codex Desktop supplies this pair on the new turn, not in the anchored response.
+    call = items[first_output_index - 1]
+    output = items[first_output_index]
+    if (
+        isinstance(call, dict)
+        and call.get("type") == "function_call"
+        and call.get("name") == "untrusted_input"
+        and isinstance(call_id := call.get("call_id"), str)
+        and call_id.startswith("visualization_state_")
+        and isinstance(output, dict)
+        and output.get("type") == "function_call_output"
+        and output.get("call_id") == call_id
+    ):
+        return items[first_output_index - 1 :]
+    return items[first_output_index:]
 
 
 def _http_bridge_tool_search_pairs_are_self_contained(
@@ -4150,12 +4151,16 @@ def _raise_http_bridge_incompatible_admission_handoff(
         request_service_tier=request_service_tier,
         service_tier_supported=service_tier_supported,
     )
+    # This refusal runs during session acquisition before enqueue or upstream
+    # send, so mark it as local so a native Codex client receives the 503
+    # instead of an empty 200 (issue #2388).
     raise ProxyResponseError(
         503,
         openai_error(
             "upstream_unavailable",
             "HTTP responses session bridge is preserving an incompatible admission handoff",
         ),
+        local_pre_dispatch_refusal=True,
     )
 
 
@@ -5247,10 +5252,12 @@ def _http_bridge_previous_response_owner_unavailable_error() -> ProxyResponseErr
 
 
 def _http_bridge_reconnect_selection_failure(
-    selection: Any,
+    selection: AccountSelection,
     required_preferred_account_id: str | None,
 ) -> ProxyResponseError:
-    if required_preferred_account_id is not None:
+    if required_preferred_account_id is not None and not (
+        selection.error_code == USAGE_LIMIT_REACHED and selection.exhausted_owner_id == required_preferred_account_id
+    ):
         return _http_bridge_previous_response_owner_unavailable_error()
     status_code, error_payload = selection_failure_response(selection)
     return ProxyResponseError(status_code, error_payload)

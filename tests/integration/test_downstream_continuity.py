@@ -275,6 +275,33 @@ async def test_forced_http_compaction_quota_walk(async_client, monkeypatch, path
     assert _completed(response)["id"] == "resp_walk"
 
 
+async def test_forced_http_completed_tool_quota_handoff(async_client, monkeypatch):
+    _install_bridge_settings(monkeypatch, enabled=False)
+    for i in range(2):
+        await _import_account(async_client, f"handoff_{i}", f"handoff-{i}@example.com")
+    history = [
+        {"role": "user", "content": "read", "internal_chat_message_metadata_passthrough": {"turn_id": "t"}},
+        {"type": "compaction", "id": "cmp_a", "encrypted_content": "preserve"},
+        {"type": "reasoning", "encrypted_content": "opaque", "content": [], "summary": []},
+        {"type": "function_call", "namespace": "local", "call_id": "c1", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "saved"},
+    ]
+    attempts = []
+
+    async def raw(payload, headers, access_token, account_id, **kwargs):
+        attempts.append((account_id, payload.input))
+        if len(attempts) == 1:
+            raise ProxyResponseError(429, openai_error("usage_limit_reached", "Quota"), failure_phase="status")
+        yield _success_sse_event("resp_tool")
+
+    monkeypatch.setattr(proxy, "core_stream_responses", raw)
+    response = await _post(async_client, history)
+    assert _completed(response)["id"] == "resp_tool"
+    assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
+    assert attempts[0][1] == attempts[1][1]
+    assert attempts[1][1][-1]["output"] == "saved"
+
+
 @pytest.mark.parametrize(
     "case",
     [

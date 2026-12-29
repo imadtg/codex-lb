@@ -74,3 +74,7 @@ Source-qualified markers leave the legacy timestamp NULL, so an older binary
 safely restores conservative hard ownership during rollback. Dropping the scope
 column loses only restart-recovery state; it does not make the retained owner
 mobile.
+
+### Complete native histories
+
+[All-turns validation](spec.md#requirement-account-neutral-replay-accepts-benign-codex-all_turns-wire-shapes) checks client-local metadata separately from the input sent upstream. An empty provider annotation or a local namespace on a completed call can survive a handoff. A missing matching output, remote file or unresolved owner makes the same transfer unsafe. Keep the original validated wire input when retrying a definitive quota refusal.

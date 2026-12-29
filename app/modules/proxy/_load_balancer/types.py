@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from app.core.balancer import AccountState
-    from app.core.balancer.logic import SelectionResult
     from app.db.models import Account
     from app.modules.proxy._load_balancer.model_eligibility import CatalogOmissionQuotaAdmission
 
@@ -45,8 +44,7 @@ class AccountSelection:
     # own ``exclude_account_ids``: the wait a transient owner outage earns
     # cannot clear this one (``_hard_affinity_owner_excluded_by_caller``).
     hard_affinity_owner_excluded: bool = False
-    # Independent of the owner failure. Only the pre-dispatch bridge consumes this.
-    pool_exhaustion: SelectionResult | None = None
+    exhausted_owner_id: str | None = None
 
 
 @dataclass

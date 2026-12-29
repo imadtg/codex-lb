@@ -82,7 +82,6 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _HTTP_BRIDGE_EVENTLESS_TIMEOUT_DETAIL,
     _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
     _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
-    _HTTP_BRIDGE_INLINE_IMAGE_MAX_DECODED_BYTES,
     _HTTP_BRIDGE_INLINE_IMAGE_UNSUPPORTED,
     _HTTP_BRIDGE_LOCAL_RESET_MESSAGE,
     _HTTP_BRIDGE_OWNER_BOUND_RESEND_ATTR,
@@ -130,7 +129,6 @@ from app.modules.proxy._service.http_bridge.helpers import (
     _http_bridge_turn_state_alias_key,
     _http_bridge_turn_state_anchor_for_owner_failure,
     _HTTPBridgeInlineImageAdmission,
-    _inline_image_too_large_error_envelope,
     _inline_input_image_request_admission,
     _is_missing_durable_bridge_table_error,
     _log_http_bridge_event,
@@ -313,6 +311,7 @@ from app.modules.proxy.replay_safety import (
     codex_replay_controls,
     durable_resend_retains_required_context,
     input_prefix_fingerprints,
+    is_codex_all_turns_context_payload,
     project_codex_unanchored_input,
     project_http_quota_history,
     project_responses_input_for_account_neutral_fresh_replay,
@@ -565,10 +564,12 @@ class _VerifiedDurableFullResend:
         input_items = cast(list[JsonValue], payload.input)
         replay_input_items = cast(list[JsonValue], payload.replay_safety_input())
         pending_tool_calls = durable_lookup.latest_pending_tool_calls
+        codex_context_all_turns = is_codex_all_turns_context_payload(payload)
         raw_prefix_settling_rejected = responses_input_suffix_has_response_owned_prefix_settling_output_ids(
             replay_input_items,
             stored_count=stored_count,
             pending_tool_calls=pending_tool_calls,
+            codex_context_all_turns=codex_context_all_turns,
         )
         safe_fresh_context = not raw_prefix_settling_rejected and _durable_full_resend_suffix_has_safe_context(
             payload, stored_count=stored_count, pending_tool_calls=pending_tool_calls
@@ -578,6 +579,7 @@ class _VerifiedDurableFullResend:
                 replay_input_items,
                 stored_count=stored_count,
                 pending_tool_calls=pending_tool_calls,
+                codex_context_all_turns=codex_context_all_turns,
             )
             or not retains_owner_bound_tool_context(
                 input_items, stored_count=stored_count, pending_tool_calls=pending_tool_calls
@@ -607,6 +609,7 @@ def _durable_full_resend_suffix_has_safe_context(
         stored_count=stored_count,
         pending_tool_calls=pending_tool_calls,
         hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
+        codex_context_all_turns=is_codex_all_turns_context_payload(payload),
         client_anchored=payload.previous_response_id is not None or payload.conversation is not None,
     )
 
@@ -1505,12 +1508,11 @@ class _HTTPBridgeStreamingMixin:
         # any external URL, file_id/sediment shape, malformed part — nested
         # anywhere or mixed with admissible images — and every
         # image_generation request keep the bypass below, as does every image
-        # request under the explicit ``false`` rollback. The verdict is
-        # computed BEFORE the payload-size bypass, because size alone must
-        # never select the bypass: a shape-admissible request with an
-        # over-budget image flows to the explicit payload_too_large gate
-        # below (after the pin and transport-health gates) instead of
-        # silently rerouting to raw HTTP.
+        # request under the explicit ``false`` rollback. A shape-valid image
+        # over the per-image decoded budget (5,000,000 bytes) also bypasses
+        # the bridge and forces upstream HTTP instead of returning a local
+        # 400 payload_too_large that would wedge sessions retaining the image
+        # in history.
         # Image-ness gates first: a text request must never read the
         # inline-image config fields, so a runtime config that predates the
         # feature still serves text traffic unchanged.
@@ -1523,15 +1525,10 @@ class _HTTPBridgeStreamingMixin:
             else _HTTPBridgeInlineImageAdmission(_HTTP_BRIDGE_INLINE_IMAGE_UNSUPPORTED, 0)
         )
         inline_image_request_admitted = inline_image_admission.verdict == _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED
-        # Both legal and oversized inline shapes belong to the image budget
-        # contract. A stock size bypass must not hide the later explicit 400.
-        inline_image_shape_supported = inline_image_admission.verdict in (
-            _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
-            _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
-        )
+        inline_image_over_per_image_budget = inline_image_admission.verdict == _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE
         if (
             runtime_config.enabled
-            and not inline_image_shape_supported
+            and not inline_image_request_admitted
             and payload_size_estimate_bytes > ws_payload_budget_bytes
         ):
             record_http_bridge_routing(stage="bypass", reason="payload_size")
@@ -1545,21 +1542,26 @@ class _HTTPBridgeStreamingMixin:
         # The bridge bypass below is about bridge pending slots; it must not also
         # decide the upstream transport. An inline ``data:`` image rides the
         # upstream websocket unchanged, so only the two websocket-specific
-        # hazards keep the pin (#2363). ``image_request`` gates the predicate
-        # because the predicate's own first check is that same walk of the whole
-        # input, and this runs on every request on the hot path. An admitted
-        # image request is exempt from the size-only leg of that pin: its
-        # payload may legitimately sit between the stock frame budget and the
-        # 64 MiB image frame cap, and pinning it "http" here would mislabel
-        # the raw fallback and block the recent-WS-failure gate below, which
-        # runs only while no override is set. The external-URL leg cannot
+        # hazards keep the pin (#2363), plus shape-valid inline images above
+        # the per-image bridge budget so they avoid upstream websocket 1009
+        # rejections under ``always_websocket``. ``image_request`` gates the
+        # predicate because the predicate's own first check is that same walk
+        # of the whole input, and this runs on every request on the hot path.
+        # An admitted image request is exempt from the size-only leg of that
+        # pin: its payload may legitimately sit between the stock frame budget
+        # and the 64 MiB image frame cap, and pinning it "http" here would
+        # mislabel the raw fallback and block the recent-WS-failure gate below,
+        # which runs only while no override is set. The external-URL leg cannot
         # apply to an admitted request (every part is inline by admission).
         force_upstream_stream_transport = (
             "http"
             if image_request
-            and not inline_image_shape_supported
-            and _input_image_request_requires_http_upstream(
-                payload, payload_size_estimate_bytes=payload_size_estimate_bytes
+            and not inline_image_request_admitted
+            and (
+                inline_image_over_per_image_budget
+                or _input_image_request_requires_http_upstream(
+                    payload, payload_size_estimate_bytes=payload_size_estimate_bytes
+                )
             )
             else None
         )
@@ -1567,14 +1569,7 @@ class _HTTPBridgeStreamingMixin:
             (
                 image_request
                 and (
-                    (
-                        runtime_config.inline_images_enabled
-                        and not inline_image_request_admitted
-                        # An over-budget (shape-valid) image request never takes the
-                        # image bypass: it flows toward the explicit payload_too_large
-                        # gate below (after the pin/health gates).
-                        and inline_image_admission.verdict != _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE
-                    )
+                    (runtime_config.inline_images_enabled and not inline_image_request_admitted)
                     or (
                         not runtime_config.inline_images_enabled
                         and _responses_request_requires_image_bridge_bypass(payload)
@@ -1586,9 +1581,11 @@ class _HTTPBridgeStreamingMixin:
             record_http_bridge_routing(stage="bypass", reason="image")
             logger.info(
                 "stream_responses bypassing http bridge for image-capable request input_image=%s "
-                "image_generation=%s request_id=%s",
+                "image_generation=%s inline_image_verdict=%s max_decoded_image_bytes=%s request_id=%s",
                 image_request,
                 image_generation_request,
+                inline_image_admission.verdict,
+                inline_image_admission.max_decoded_image_bytes,
                 request_id,
             )
             runtime_config = dataclasses.replace(runtime_config, enabled=False)
@@ -1636,36 +1633,17 @@ class _HTTPBridgeStreamingMixin:
                     forwarded_request=forwarded_request,
                 )
             force_upstream_stream_transport = "http"
-        # Inline-image explicit budget gates, deliberately AFTER the operator
-        # HTTP pin and the transport-health fallback above: those two paths
-        # keep their documented raw behavior (logged bypasses; the raw HTTP
-        # path has its own 128 MiB ingress budget), and only a request that
-        # would actually be dispatched on the bridge fails here with the
-        # explicit 400 payload_too_large anti-retry error — never a silent
-        # size-driven fallback. The per-image gate fires for a shape-valid
-        # request with any image decoding above 5,000,000 bytes; the frame
-        # gate is the early advisory estimate of the 64 MiB complete-frame
-        # budget (the exact final frame, metadata included, is measured again
-        # at prepare and at the final send).
-        if (
-            runtime_config.enabled
-            and image_request
-            and inline_image_admission.verdict
-            in (
-                _HTTP_BRIDGE_INLINE_IMAGE_ADMITTED,
-                _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE,
-            )
-        ):
-            if inline_image_admission.verdict == _HTTP_BRIDGE_INLINE_IMAGE_IMAGE_TOO_LARGE:
-                raise ProxyResponseError(
-                    400,
-                    _inline_image_too_large_error_envelope(inline_image_admission.max_decoded_image_bytes),
-                    failure_phase="validation",
-                    failure_detail=(
-                        f"inline_image_decoded_bytes={inline_image_admission.max_decoded_image_bytes}"
-                        f" budget={_HTTP_BRIDGE_INLINE_IMAGE_MAX_DECODED_BYTES}"
-                    ),
-                )
+        # Inline-image complete-frame estimate gate, deliberately AFTER the
+        # operator HTTP pin and the transport-health fallback above: those two
+        # paths keep their documented raw behavior (logged bypasses; the raw
+        # HTTP path has its own 128 MiB ingress budget), and only an admitted
+        # request that would actually be dispatched on the bridge fails here
+        # with the explicit 400 payload_too_large anti-retry error when its
+        # estimated serialized frame exceeds the 64 MiB cap (the exact final
+        # frame, metadata included, is measured again at prepare and at the
+        # final send). Requests with any image decoding above 5,000,000 bytes
+        # already bypassed the bridge above with upstream HTTP forced.
+        if runtime_config.enabled and image_request and inline_image_request_admitted:
             image_frame_budget_bytes = _http_bridge_image_request_max_frame_bytes()
             if payload_size_estimate_bytes > image_frame_budget_bytes:
                 raise ProxyResponseError(
@@ -2228,6 +2206,8 @@ class _HTTPBridgeStreamingMixin:
         # wedged reattach through the session-state side door.
         fresh_reattach_anchor_suppressed_quarantined = False
 
+        codex_context_all_turns = is_codex_all_turns_context_payload(payload)
+
         def classify_durable_full_resend(
             lookup: DurableBridgeLookup,
         ) -> tuple[int | None, str | None, bool, _AccountNeutralReplayRejection | None]:
@@ -2245,6 +2225,7 @@ class _HTTPBridgeStreamingMixin:
                 replay_input_items,
                 stored_count=stored_count,
                 pending_tool_calls=lookup.latest_pending_tool_calls,
+                codex_context_all_turns=codex_context_all_turns,
             ):
                 durable_full_resend_raw_response_owned_rejection = True
             if durable_full_resend_raw_response_owned_rejection:
@@ -2271,6 +2252,7 @@ class _HTTPBridgeStreamingMixin:
                 cast(list[JsonValue], payload.input),
                 stored_count=durable_full_resend_anchor_count,
                 strip_encrypted_client_tool_calls=True,
+                codex_context_all_turns=codex_context_all_turns,
             )
             if replay_projection is not None:
                 durable_full_resend_fresh_payload = _http_bridge_payload_without_previous_response_id(
@@ -3021,6 +3003,7 @@ class _HTTPBridgeStreamingMixin:
                     cast(list[JsonValue], payload.input),
                     stored_count=durable_full_resend_anchor_count,
                     strip_encrypted_client_tool_calls=True,
+                    codex_context_all_turns=codex_context_all_turns,
                 )
                 if replay_projection is None:
                     return "account_scoped_input"

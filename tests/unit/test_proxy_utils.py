@@ -14983,6 +14983,38 @@ async def test_stream_responses_uses_websocket_upstream_in_auto_mode_for_preferr
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("iterator_name", ["_stream_websocket_events", "_stream_codex_websocket_events"])
+@pytest.mark.parametrize(
+    ("close_message", "socket_close_code", "expected"),
+    [
+        (_WsMessage(proxy_module.aiohttp.WSMsgType.CLOSE, 1011), 1011, "close_code=1011"),
+        (_WsMessage(proxy_module.aiohttp.WSMsgType.CLOSED), 1006, "close_code=1006"),
+        (_WsMessage(proxy_module.aiohttp.WSMsgType.CLOSED), None, "close_code=None"),
+    ],
+    ids=["close-frame", "abnormal", "unknown"],
+)
+async def test_upstream_websocket_stream_logs_close_code_without_terminal_event(
+    caplog, iterator_name, close_message, socket_close_code, expected
+):
+    websocket = _WsResponse([close_message])
+    setattr(websocket, "close_code", socket_close_code)
+    iterator = getattr(proxy_module, iterator_name)
+
+    with caplog.at_level(logging.WARNING, logger=proxy_module.__name__):
+        events = [
+            event
+            async for event in iterator(
+                websocket, idle_timeout_seconds=5.0, total_timeout_seconds=None, max_event_bytes=1024
+            )
+        ]
+
+    assert events == []
+    messages = [record.getMessage() for record in caplog.records if "upstream_websocket_closed" in record.getMessage()]
+    assert len(messages) == 1
+    assert messages[0].endswith(expected)
+
+
+@pytest.mark.asyncio
 async def test_stream_responses_websocket_emits_incomplete_when_upstream_closes_without_terminal(monkeypatch):
     class Settings:
         upstream_base_url = "https://chatgpt.com/backend-api"
@@ -43460,7 +43492,7 @@ async def test_relay_upstream_websocket_liveness_timeout_preserves_sequenced_fai
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("routed", [False, True], ids=["direct-close", "routed-receive-error"])
-async def test_relay_upstream_websocket_ordinary_receive_failure_is_stream_incomplete_and_penalized(
+async def test_relay_upstream_websocket_ordinary_receive_failure_is_stream_incomplete(
     monkeypatch,
     routed: bool,
 ):
@@ -43536,11 +43568,15 @@ async def test_relay_upstream_websocket_ordinary_receive_failure_is_stream_incom
     assert list(pending_requests) == []
     terminal = json.loads(downstream.sent_text[-1])
     assert terminal["response"]["error"]["code"] == "stream_incomplete"
-    handle_stream_error.assert_awaited_once()
-    handle_stream_error_args = handle_stream_error.await_args
-    assert handle_stream_error_args is not None
-    assert handle_stream_error_args.args[0] is account
-    assert handle_stream_error_args.args[2] == "stream_incomplete"
+    if routed:
+        # The reset left no upstream close frame, so the account is not charged.
+        handle_stream_error.assert_not_awaited()
+    else:
+        handle_stream_error.assert_awaited_once()
+        handle_stream_error_args = handle_stream_error.await_args
+        assert handle_stream_error_args is not None
+        assert handle_stream_error_args.args[0] is account
+        assert handle_stream_error_args.args[2] == "stream_incomplete"
 
 
 @pytest.mark.asyncio
@@ -56666,6 +56702,39 @@ def test_prepare_response_bridge_request_state_dedupes_replayed_previous_respons
     assert upstream_input[1]["output"] == "Process running with session ID 75180"
     assert upstream_input[2]["role"] == "assistant"
     assert upstream_input[2]["content"] == [{"type": "output_text", "text": "Process exited with code 0"}]
+
+
+@pytest.mark.parametrize(
+    "trim",
+    [
+        proxy_service._trim_http_bridge_previous_response_input_items,
+        proxy_service._trim_websocket_previous_response_input_items,
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "call_id", "output_id", "output_type", "retain_call"),
+    [
+        ("untrusted_input", "visualization_state_a", "visualization_state_a", "function_call_output", True),
+        ("untrusted_input", "visualization_state_a", "visualization_state_b", "function_call_output", False),
+        ("lookup", "visualization_state_a", "visualization_state_a", "function_call_output", False),
+        ("untrusted_input", "call_a", "call_a", "function_call_output", False),
+        ("untrusted_input", "visualization_state_a", "visualization_state_a", "custom_tool_call_output", False),
+    ],
+)
+def test_trim_only_retains_matched_visualization_call_after_replay(
+    trim: Callable[[list[JsonValue]], list[JsonValue]],
+    name: str,
+    call_id: str,
+    output_id: str,
+    output_type: str,
+    retain_call: bool,
+) -> None:
+    items: list[JsonValue] = [
+        {"type": "reasoning", "id": "rs_previous", "summary": []},
+        {"type": "function_call", "id": "fc_test", "name": name, "call_id": call_id, "arguments": "{}"},
+        {"type": output_type, "call_id": output_id, "output": "{}"},
+    ]
+    assert trim(items) == (items[1:] if retain_call else items[2:])
 
 
 def test_trim_websocket_previous_response_input_items_handles_apply_patch_replay():
