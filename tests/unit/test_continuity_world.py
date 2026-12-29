@@ -203,3 +203,97 @@ def test_cross_layer_campaign_keeps_failures_and_checks_blind_pairs(tmp_path, mo
     assert data["clients"][2]["calibration"]["errors"] == ["incomplete"]
     assert data["completed_equivalent"] == 4
     assert ("trial", 1, False, 2) in calls and ("blind-accelerated", 1, True, 2) in calls
+
+
+def test_environment_requires_every_observation_and_checks_controls(tmp_path):
+    import json
+    import xml.etree.ElementTree as ET
+
+    from scripts import continuity_environment as lab
+
+    base, varied = lab.schedules(0, 1)
+    xml = tmp_path / "report.xml"
+    suite = ET.Element("testsuite")
+    for plan, result in ((base, "passed"), (varied, "stall")):
+        case = ET.SubElement(suite, "testcase")
+        props = ET.SubElement(case, "properties")
+        ET.SubElement(props, "property", name="observation", value=json.dumps([plan.key(), result]))
+        if result != "passed":
+            ET.SubElement(case, "failure")
+    ET.ElementTree(suite).write(xml)
+    rows = lab.observations(xml, [base, varied], 1)
+    assert lab.differences(rows) == [
+        dict(seed=0, lane="resume", expected="completed", axes=["timing"], observed=["passed", "stall"])
+    ]
+    for plans, code in (([base, varied], 0), ([base], 1), ([base, base], 1)):
+        with pytest.raises(ValueError):
+            lab.observations(xml, plans, code)
+    ET.SubElement(suite[0], "error")
+    ET.ElementTree(suite).write(xml)
+    with pytest.raises(ValueError):
+        lab.observations(xml, [base, varied], 1)
+    assert lab.classify(base, "completed", actions=2, expected_actions=1) == "actions"
+    assert lab.classify(base, "completed", retained=False) == "history"
+    closed = list(lab.experiment(1))
+    assert any(p.pinned and p.expected == "quota" for p in closed)
+    for p in closed:
+        if p.expected == "quota":
+            assert lab.classify(p, "quota", reset=200, expected_reset=100) == "wrong_reset"
+        else:
+            assert lab.classify(p, "quota") == "unexpected_quota"
+
+
+def test_environment_replays_only_verified_reductions(tmp_path, monkeypatch):
+    from dataclasses import asdict
+
+    from scripts import continuity_environment as lab
+
+    original = list(lab.schedules(0, 1))[1]
+    visited = set()
+
+    def replay(folder, plans, seconds):
+        visited.update(plans)
+        return {p: "stall" if p.timing == "poll" else "history" for p in plans}
+
+    monkeypatch.setattr(lab, "replay", replay)
+    findings = dict(violations=[dict(plan=asdict(original), verdict="stall")])
+    report = lab.refine(tmp_path, findings, lab.time.monotonic() + 60)
+    reduced = lab.Schedule(**report["results"][0]["reduced"])
+    assert reduced in visited and reduced.timing == "poll" and reduced.width == 2
+    assert reduced.history == "text" and reduced.turns == 1
+    assert lab.refine(tmp_path, findings, 0)["status"] == "incomplete"
+    assert lab.campaign(tmp_path, 0, 0)["status"] == "failed_or_incomplete"
+
+
+def test_environment_exploration_has_independent_controls():
+    from scripts import continuity_environment as lab
+
+    plans = [p for seed in range(100) for p in lab.experiment(seed)]
+    assert len(set(plans)) == len(plans)
+    assert {p.width for p in plans} == set(range(1, 9))
+    assert {p.weekly for p in plans if p.lane == "closed" and p.pinned} == {True, False}
+    assert {p.timing for p in plans if p.history == "results"} == {"serial", "poll"}
+    assert {generated(i).refresh_during_quota for i in range(100) if generated(i).scheduled} == {True, False}
+
+
+def test_environment_campaign_replays_disagreements_and_marks_partial_batches(tmp_path, monkeypatch):
+    import json
+    import subprocess
+
+    from scripts import continuity_environment as lab
+
+    batches = []
+
+    def replay(directory, plans, seconds):
+        batches.append(plans)
+        if len(batches) > 1:
+            raise subprocess.TimeoutExpired("pytest", seconds)
+        return {p: "stall" if p.timing == "overlap" else "passed" for p in plans}
+
+    monkeypatch.setattr(lab, "replay", replay)
+    report = lab.campaign(tmp_path, 20, lab.time.monotonic() + 300, count=1, prior=(3,))
+    assert report["status"] == "failed_or_incomplete"
+    assert report["priority"] == [3] and report["executed"] == 2
+    assert batches[1][0].seed == 20
+    assert json.loads((tmp_path / "environment.json").read_text()) == report
+    assert nightly.environment_history(tmp_path / "progress.json") == (3,)

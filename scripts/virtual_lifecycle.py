@@ -43,6 +43,7 @@ class Journey:
     tool: bool = False
     warmups: int = 0
     latency: str = "prompt"
+    refresh_during_quota: bool = False
 
     def provider_delay(self, attempt: int) -> float:
         """One fixed latency budget per journey, in seconds. Attempts are one-based."""
@@ -79,6 +80,7 @@ def generated(seed: int) -> Journey:
         rng.randrange(3),
         # Draw last so historical seeds retain their account and message order.
         rng.choice(("prompt", "first", "last", "spread")),
+        scheduled and bool(random.Random(f"catalog/{seed}").getrandbits(1)),
     )
 
 

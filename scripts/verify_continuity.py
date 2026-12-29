@@ -169,6 +169,7 @@ def paired_results(xml, seeds, outcomes, *, driver="packaged"):
 
     rows = {}
     traces = {}
+    delivery = {}
     reached = set()
     diagnostics = {}
     if xml.is_file():
@@ -187,6 +188,8 @@ def paired_results(xml, seeds, outcomes, *, driver="packaged"):
                     diagnostics[name] = "missing_terminal"
                 if "route rejected" in message or "expected refusal" in message or "unexpected route status" in message:
                     diagnostics[name] = "route_status"
+            for prop in case.findall("properties/property[@name='quota_delivery']"):
+                delivery.setdefault(name, []).append(json.loads(prop.attrib["value"]))
             for prop in case.findall("properties/property[@name='wire_shape']"):
                 traces.setdefault(name, []).append(json.loads(prop.attrib["value"]))
             for prop in case.findall("properties/property[@name='paired']"):
@@ -202,6 +205,8 @@ def paired_results(xml, seeds, outcomes, *, driver="packaged"):
             row["branch_reached"] = True
         if name in diagnostics:
             row["diagnostic"] = diagnostics[name]
+        if name in delivery:
+            row["delivery"] = delivery[name]
         if name in traces:
             row["wire"] = traces[name]
         if len(rows.get(name, [])) == 1:

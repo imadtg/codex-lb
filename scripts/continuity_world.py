@@ -46,7 +46,7 @@ def generate(seed: int) -> World:
     network = random.Random(f"network/{seed}")
     provider = random.Random(f"provider/{seed}")
     events = []
-    width = accounts.randint(1, len(plan.delays))
+    width = accounts.randint(1, 8)
     for _ in range(accounts.randint(1, 8)):
         events.append(f"{accounts.randrange(width)}/{accounts.choice(CHANGES)}")
         if accounts.randrange(3) == 0:
@@ -247,6 +247,7 @@ def audit(first: int, count: int) -> dict:
         w = generate(seed)
         for field in ("mode", "strategy", "phase", "history", "binding", "transport", "failure"):
             coverage[f"{field}/{getattr(w, field)}"] += 1
+        coverage[f"width/{w.width}"] += 1
         coverage.update("event/" + event for event in w.timeline)
         for check in CHECKS:
             if error := check(w):

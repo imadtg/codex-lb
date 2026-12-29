@@ -417,6 +417,20 @@ The [environment generator](../scripts/continuity_world.py) creates enabled conv
 
 In the compiled workload, `--paced --churn` gives each arrival a one-in-eight chance of replacing one member's state, even during a pending request. This is a synthetic stress rate. Keep the ordinary paced run as a baseline. The table checks selection against an independent eligibility calculation. It cannot establish that every history or race was exercised in the proxy. For the December 29 run the 460 million arrivals included 198 million stops. Most of these describe unavailable synthetic pools. This is unsuitable for estimating a user's failure rate.
 
+### Replaying changes between turns
+
+The [concrete environment driver](../scripts/continuity_environment.py) runs paired variations of synthetic schedules through the [request fixtures](../tests/integration/continuity_environment.py). It uses the independent account model for the expected outcome. It checks the actual reset against generated account windows, counts dispatches and compares the history received by the provider with the original request. A response can complete and still fail these checks. The separate packaged driver checks actual tool execution and T3 scheduling.
+
+- Discovery can run after the last supported member closes its window, before it reopens. The other active plan lacks the requested model. Scheduled client pairs also vary this poll using a separate random draw. A poll must reach the other plan while the supported members are limited.
+- Weekly funding, previous-response ownership, completed tools and metadata vary across one-account controls and pools of two to eight. The queue check moves a second WebSocket submission across an upstream disconnect. The burst check uses the real keepalive reader and a synthetic bounded queue.
+- Compare the [fixed controls](evidence/continuity-controls.json) separately. Each record pins the upstream proposal head and names a local witness. The completed-tool witness covers a safe subset of the broad stateless replay proposal. Backup rotation and forecast sampling are operational controls. No fixed example earns discovery credit.
+
+A five-hour campaign targets 20 minutes for decision work, 100 for proxy execution, 150 for clients and 30 for refinement. The decision suite has a fixed workload. The proxy stage uses the remaining time up to minute 120. Client admission stops before minute 270 with room for the current batch. The last stage tries smaller schedules and cold client replays. A reduction needs the original failure class on re-execution. A changed failure or an incomplete batch never counts as a pass. The service launcher provides the outer time limit.
+
+For replay, use a disposable database and set `CONTINUITY_PLANS` to the absolute path of a saved `environment-N/plans.json`. Invoke `uv run --frozen pytest tests/integration/continuity_environment.py`. The [verification contract](../openspec/specs/responses-api-compat/spec.md#requirement-compare-concrete-environments-with-the-combined-account) distinguishes observed disagreements from missing evidence. Look in `environment.json` for the differing fields and `refinement.json` for the last confirmed reduction. Prioritize these seeds on the next run with `--history`. Environment seeds and packaged client seeds are independent schedules.
+
+For a blind check, preserve the checkout digest, schedules, observations and mutation inventory **before** reading the next upstream report. Compare the saved symptom, triggering conditions and route against an independent reproducer. Record missing coverage or an inconclusive match separately. Reruns after editing the generator measure improvement on known defects. The [December 29 comparison](evidence/continuity-environments-2026-12-29.json) is a known-defect measurement.
+
 ### Calibration and fault challenges
 
 ```sh

@@ -374,6 +374,15 @@ async def test_current_client(
     for i in range(len(pool) or (1 if single else 2)):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
+    refresh = None
+    polls = []
+    if plan and plan.refresh_during_quota:
+        from tests.integration.continuity_environment import catalog_poll
+
+        await _import_account(async_client, "unrelated", "unrelated@example.com", plan_type="free")
+        refresh = catalog_poll(monkeypatch, "gpt-6-luna")
+        assert await refresh() == {"plus", "free"}
+
     async def exhaust_pool():
         reset = int(time.time()) + 3600
         # Simulate the usage refresh between the late refusal and the image retry.
@@ -711,6 +720,8 @@ async def test_current_client(
         # Only the target request may unlock its provider. Title generation
         # and the first successful turn can also commit headers.
         target = False
+        arrival = time.monotonic()
+        wire_status = {}
 
         async def incoming():
             nonlocal target
@@ -719,6 +730,28 @@ async def test_current_client(
             return message
 
         async def outgoing(message):
+            if target and plan and message["type"] == "http.response.start":
+                wire_status.update(
+                    status=message["status"],
+                    commit_ms=round((time.monotonic() - arrival) * 1000),
+                    attempts_at_commit=len(attempts),
+                )
+                if refresh and message["status"] == 429:
+                    polls.append(await refresh())
+                    wire_status["polled"] = True
+            if target and plan and message["type"] == "http.response.body":
+                data = message.get("body", b"")
+                if b"usage_limit_reached" in data:
+                    from scripts.continuity_lab import decode
+
+                    _, frames = decode(wire_status["status"], data.decode())
+                    for event in frames:
+                        err = event.get("response", event).get("error", {})
+                        if "usage_limit_reached" in (err.get("code"), err.get("type")):
+                            wire_status.update(
+                                quota_ms=round((time.monotonic() - arrival) * 1000),
+                                reset_matches=err.get("resets_at") == min(openings),
+                            )
             await send(message)
             if path and target and message["type"] == "http.response.start":
                 committed.set()
@@ -729,7 +762,11 @@ async def test_current_client(
                 if marker in message["body"]:
                     delivered.set()
 
-        await app_instance(scope, incoming, outgoing)
+        try:
+            await app_instance(scope, incoming, outgoing)
+        finally:
+            if wire_status:
+                request.node.user_properties.append(("quota_delivery", json.dumps(wire_status)))
 
     async with _client_reporting_committed_stream_failures(observe) as client:
         if synthetic:
@@ -778,6 +815,8 @@ async def test_current_client(
                     print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
     if plan:
         assert prediction is not None
+        if refresh:
+            assert polls == [{"free"}], "expected one refresh while every supported member was exhausted"
         turns = [history(items) for items in submissions]
         if plan.drop:
             assert turns.pop(0) == turns[0], "retry changed client history"

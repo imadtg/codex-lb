@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from itertools import combinations, islice, takewhile
 from pathlib import Path
 
+from scripts import continuity_environment as environment
 from scripts.audit_stress import score
 from scripts.compare_downstream import ROOT, isolated_env
 from scripts.verify_continuity import client_version, ordered_cases, reuse_plan, stock
@@ -34,6 +35,7 @@ def features(plan: Journey) -> tuple:
         plan.tool,
         plan.warmups,
         plan.latency,
+        plan.refresh_during_quota,
     )
 
 
@@ -366,6 +368,38 @@ def route_batch(folder: Path, seeds: list[int]) -> dict:
     )
 
 
+def known_controls(folder: Path) -> dict:
+    """Fixed PR witnesses are a separate gate, never discoveries."""
+    panel = json.loads((ROOT / "docs/evidence/continuity-controls.json").read_text())
+    tests = [row["test"] for row in panel]
+    if not tests or len(set(tests)) != len(tests):
+        raise ValueError("empty or duplicate control panel")
+    xml = folder / "controls.xml"
+    code = offline("pytest", "-q", "--tb=short", "--show-capture=no", f"--junitxml={xml}", *tests)
+    cases = list(ET.parse(xml).iter("testcase")) if xml.exists() else []
+    clean = tests and not code and len(cases) == len(tests) and all(not len(c) for c in cases)
+    return dict(
+        status="passed" if clean else "failed_or_incomplete", expected=len(tests), passed=sum(not len(c) for c in cases)
+    )
+
+
+def environment_history(history: Path | None) -> tuple[int, ...]:
+    if not history:
+        return ()
+    # The launcher assembles client history next to the trial directory.
+    root = history.parent
+    candidates = [root / "environment.json"]
+    if history.name == "history.json" and root.name.startswith("run-"):
+        candidates.extend(sorted(root.parent.glob("run-*/trial/environment.json"), reverse=True))
+    for path in candidates:
+        if path.is_file():
+            seeds = json.loads(path.read_text()).get("priority", [])
+            if any(type(k) is not int or k < 0 for k in seeds):
+                raise ValueError("invalid environment replay seed")
+            return tuple(seeds)
+    return ()
+
+
 def run(
     folder: Path,
     first: int,
@@ -380,7 +414,10 @@ def run(
     faults: int = 0,
 ) -> int:
     start = time.monotonic()
-    deadline = start + minutes * 60
+    seconds = minutes * 60
+    deadline = start + seconds
+    proxy_end = start + seconds * 120 / 300
+    client_end = start + seconds * 270 / 300 if layered else deadline
     folder.mkdir(parents=True, exist_ok=False)
     stages: dict[str, dict] = {}
     clients: list[dict] = []
@@ -394,6 +431,12 @@ def run(
         reuse=reuse,
         clock=bool(faketime),
         layered=layered,
+        target_seconds={
+            name: seconds * share / 300
+            for name, share in zip(("simulation", "proxy", "clients", "refinement"), (20, 100, 150, 30), strict=True)
+        }
+        if layered
+        else {},
         history="prior_campaign" if history else "sampled_pool_width",
         first=first,
         codex=client_version(),
@@ -438,11 +481,8 @@ def run(
             unprojected=["credential_changes", "ownership", "strategy", "partial_output", "concurrent_events"],
         )
         past_failures, previous = historical(history, first, simulation["schedules"])
+        priority.extend(worlds["violations"].values())
         priority.extend(past_failures)
-        checkpoint("journey-routes")
-        selected = list(islice(diverse(first, simulation["schedules"], priority), min(limit, batch_size)))
-        stages["journey-routes"] = route_batch(folder, [c.seed for c in selected])
-        priority = stages["journey-routes"]["priority"] + priority
     choices = list(
         islice(diverse(first, simulation["schedules"], priority, budgeted=layered, previous=previous), max(limit, 40))
     )
@@ -492,10 +532,6 @@ def run(
         )
         checkpoint(f"pair-{seeds[-1]}-finished")
 
-    if deadline - time.monotonic() < 660:
-        checkpoint("admission", "incomplete")
-        return 1
-    compare_next(1)
     checkpoint("challenge")
     challenge_seeds = [c.seed for c in choices if c.source != "blind"][:32]
     stages["challenge"] = challenge(folder, first, challenge_seeds)
@@ -528,22 +564,59 @@ def run(
         visited_rows=workload["workload"]["counts"].get("visited_rows"),
         changes_during_dispatch=workload["workload"]["counts"].get("during_dispatch"),
     )
-    checkpoint("routes")
-    stages["routes"] = routes(folder)
     checkpoint("decisions")
     path = folder / "decisions.json"
     code = offline("scripts.stress_decisions", str(path), "all", str(first), "512", "1024")
     decisions = json.loads(path.read_text())
     verdict = score(decisions, "all", set(), 512 * 1024, code, require_activity=True)
     stages["decisions"] = dict(status="passed" if verdict == "clean" else verdict, counts=decisions["counts"])
+    if layered:
+        report["simulation_seconds"] = round(time.monotonic() - start)
+        checkpoint("journey-routes")
+        selected = list(islice(diverse(first, simulation["schedules"], priority), min(limit, batch_size)))
+        stages["journey-routes"] = route_batch(folder, [c.seed for c in selected])
+        priority = stages["journey-routes"]["priority"] + priority
+        checkpoint("known-controls")
+        stages["known-controls"] = known_controls(folder)
+    checkpoint("routes")
+    stages["routes"] = routes(folder)
+    if layered:
+        checkpoint("environment")
+        findings = environment.campaign(folder, first, proxy_end, prior=environment_history(history))
+        stages["environment"] = {k: v for k, v in findings.items() if k not in ("violations", "differences")}
+        # Re-rank only client schedules after the proxy tier. The mutation
+        # sample above remains frozen and independent of these observations.
+        choices = list(
+            islice(diverse(first, simulation["schedules"], priority, budgeted=True, previous=previous), limit)
+        )
+        report["plan"] = [dict(seed=c.seed, source=c.source, predicted_seconds=c.predicted_seconds) for c in choices]
+    if client_end - time.monotonic() >= 660:
+        compare_next(1)
+    else:
+        stages["admission"] = dict(status="incomplete")
     # Reserve two pytest timeouts plus startup and teardown before admitting a pair.
     while len(clients) < min(limit, len(choices)):
         double = choices[len(clients)].source == "blind" and (reuse or faketime)
-        remaining = int((deadline - time.monotonic()) // (1320 if double else 660))
+        remaining = int((client_end - time.monotonic()) // (1320 if double else 660))
         if remaining < 1:
             break
         compare_next(min(batch_size, limit - len(clients), remaining))
-    passed = all(row["status"] == "passed" for row in [*stages.values(), *clients])
+    if layered:
+        checkpoint("refinement")
+        stages["refinement"] = environment.refine(folder, findings, deadline - 15)
+        # Reproduce client disagreements cold. Never replace the first result.
+        for row in clients:
+            if row["status"] == "passed" or deadline - time.monotonic() < 675:
+                continue
+            directory = folder / f"client-replay-{row['seed']}"
+            directory.mkdir()
+            row["cold_replay"] = paired_batch(directory, [row["seed"]])[0]
+            checkpoint("client-replay")
+    passed = (
+        bool(clients)
+        and time.monotonic() <= deadline
+        and all(row["status"] == "passed" for row in [*stages.values(), *clients])
+    )
     checkpoint("finished", "passed" if passed else "failed_or_incomplete")
     return int(not passed)
 

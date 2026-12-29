@@ -1,0 +1,759 @@
+{
+  "base": "77651608d0d651a4429ace039ffcfe0dda9963e8",
+  "app_python_sha256": "7287776ded6eb628b07204e8aef71e3816c402d017f2591b5e766ebdb9a108bb",
+  "scope": "Offline, synthetic accounts and provider. Known defect families. No estimate of production incident frequency.",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "before": {
+    "total": 36,
+    "outcomes": {
+      "passed": 17,
+      "http_503_no_plan_support_for_model": 4,
+      "http_503_no_accounts": 2,
+      "http_502_previous_response_owner_unavailable": 4,
+      "unexpected_quota": 5,
+      "overflow": 2,
+      "queue_lost": 2
+    }
+  },
+  "candidate": {
+    "total": 36,
+    "outcomes": {
+      "passed": 36
+    }
+  },
+  "differences_before": [
+    {
+      "seed": 0,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 0,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "timing",
+        "weekly"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 0,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "timing",
+        "first"
+      ],
+      "observed": [
+        "http_503_no_plan_support_for_model",
+        "passed"
+      ]
+    },
+    {
+      "seed": 0,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "timing",
+        "weekly",
+        "first"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 1,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "pinned"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "http_502_previous_response_owner_unavailable"
+      ]
+    },
+    {
+      "seed": 1,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "width",
+        "pinned",
+        "first"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "http_502_previous_response_owner_unavailable"
+      ]
+    },
+    {
+      "seed": 1,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "weekly"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "passed"
+      ]
+    },
+    {
+      "seed": 1,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "weekly",
+        "pinned"
+      ],
+      "observed": [
+        "http_502_previous_response_owner_unavailable",
+        "passed"
+      ]
+    },
+    {
+      "seed": 1,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "width",
+        "weekly",
+        "pinned",
+        "first"
+      ],
+      "observed": [
+        "http_502_previous_response_owner_unavailable",
+        "passed"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history",
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history",
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "history",
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 2,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "history"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 4,
+      "lane": "burst",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "overflow"
+      ]
+    },
+    {
+      "seed": 5,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 5,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "timing",
+        "weekly"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 5,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "timing",
+        "first"
+      ],
+      "observed": [
+        "http_503_no_plan_support_for_model",
+        "passed"
+      ]
+    },
+    {
+      "seed": 5,
+      "lane": "resume",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "timing",
+        "weekly",
+        "first"
+      ],
+      "observed": [
+        "passed",
+        "http_503_no_plan_support_for_model"
+      ]
+    },
+    {
+      "seed": 6,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "pinned"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "http_502_previous_response_owner_unavailable"
+      ]
+    },
+    {
+      "seed": 6,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "width",
+        "pinned",
+        "first"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "http_502_previous_response_owner_unavailable"
+      ]
+    },
+    {
+      "seed": 6,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "weekly"
+      ],
+      "observed": [
+        "http_503_no_accounts",
+        "passed"
+      ]
+    },
+    {
+      "seed": 6,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "weekly",
+        "pinned"
+      ],
+      "observed": [
+        "http_502_previous_response_owner_unavailable",
+        "passed"
+      ]
+    },
+    {
+      "seed": 6,
+      "lane": "closed",
+      "expected": "quota",
+      "axes": [
+        "width",
+        "weekly",
+        "pinned",
+        "first"
+      ],
+      "observed": [
+        "http_502_previous_response_owner_unavailable",
+        "passed"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history",
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "history"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "first"
+      ],
+      "observed": [
+        "unexpected_quota",
+        "passed"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "history",
+        "timing",
+        "first"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 7,
+      "lane": "handoff",
+      "expected": "completed",
+      "axes": [
+        "width",
+        "history",
+        "first"
+      ],
+      "observed": [
+        "passed",
+        "unexpected_quota"
+      ]
+    },
+    {
+      "seed": 9,
+      "lane": "burst",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "overflow"
+      ]
+    },
+    {
+      "seed": 3,
+      "lane": "queue",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "queue_lost"
+      ]
+    },
+    {
+      "seed": 8,
+      "lane": "queue",
+      "expected": "completed",
+      "axes": [
+        "timing"
+      ],
+      "observed": [
+        "passed",
+        "queue_lost"
+      ]
+    }
+  ],
+  "differences_after": [],
+  "reduced_discovery": {
+    "seed": 0,
+    "lane": "resume",
+    "public": false,
+    "width": 2,
+    "history": "text",
+    "timing": "poll",
+    "weekly": false,
+    "pinned": false,
+    "first": 0,
+    "turns": 1
+  },
+  "reduced_candidate": {
+    "total": 2,
+    "outcomes": {
+      "passed": 2
+    }
+  },
+  "additional": {
+    "first": 1338904764,
+    "seeds": 5,
+    "total": 18,
+    "outcomes": {
+      "passed": 18
+    }
+  },
+  "controls": {
+    "panel": "continuity-controls.json",
+    "passed": 15,
+    "scope": "One selected witness per Linux-applicable fix, including a narrower completed-tool check for 2700. Not generated discovery."
+  },
+  "simulation": {
+    "first": 1571865892,
+    "worlds": 10000,
+    "world_violations": {},
+    "schedules": 10000,
+    "distinct_shapes": 1850,
+    "violations": {}
+  },
+  "mutations": {
+    "seed": 1338904764,
+    "freeze": "b069c86e8ad34ce32d23edf0b21eba408609aa8730146d2ee1ebde02da2b9122",
+    "population": 138,
+    "worlds": 512,
+    "counts": {
+      "detected": 9,
+      "survived": 4,
+      "unreached": 1,
+      "exception": 2
+    },
+    "rows": [
+      [
+        "app.modules.proxy.replay_safety.project_codex_replay_input:2099:8:branch",
+        "detected",
+        "1338904764/transcript/stranded/find/settled/1"
+      ],
+      [
+        "app.core.balancer.logic.select_account:1059:4:branch",
+        "survived",
+        null
+      ],
+      [
+        "app.core.balancer.logic._prepare_routing_candidates:636:12:branch",
+        "detected",
+        "1338904764/availability/forbidden_dispatch"
+      ],
+      [
+        "app.core.balancer.logic.select_account:1080:4:branch",
+        "survived",
+        null
+      ],
+      [
+        "app.core.balancer.logic.select_account:1003:8:branch",
+        "detected",
+        "1338904769/policy/stranded"
+      ],
+      [
+        "app.core.balancer.logic.select_account:1053:4:branch",
+        "survived",
+        null
+      ],
+      [
+        "app.core.balancer.logic.pool_usage_exhaustion:280:8:branch",
+        "detected",
+        "1338904764/availability/wrong_deadline"
+      ],
+      [
+        "app.modules.proxy.replay_relocation._relocated_body:227:4:branch",
+        "detected",
+        "1338904816/handoff/stranded_history"
+      ],
+      [
+        "app.core.balancer.logic.select_account:929:16:branch",
+        "survived",
+        null
+      ],
+      [
+        "app.modules.proxy.replay_safety._unanswered_followup_context:1994:8:branch",
+        "detected",
+        "1338904773/transcript/unanswered_input"
+      ],
+      [
+        "app.core.balancer.logic.select_account:862:8:branch",
+        "unreached",
+        null
+      ],
+      [
+        "app.modules.proxy.replay_safety.project_http_quota_history:1977:4:branch",
+        "detected",
+        "1338904886/transcript/http_prefix"
+      ],
+      [
+        "app.core.balancer.logic.select_account:941:12:branch",
+        "exception",
+        "1338904764/policy/ValueError"
+      ],
+      [
+        "app.core.balancer.logic.pool_usage_exhaustion:291:4:branch",
+        "detected",
+        "1338904764/availability/missing_exhaustion"
+      ],
+      [
+        "app.core.balancer.logic.select_account:851:25:branch",
+        "exception",
+        "1338904764/availability/TypeError"
+      ],
+      [
+        "app.core.balancer.logic.pool_usage_exhaustion:267:8:branch",
+        "detected",
+        "1338904764/availability/wrong_deadline"
+      ]
+    ]
+  },
+  "packaged": {
+    "codex": "0.180.0",
+    "t3": "0.1.19-nightly.20261228.6924",
+    "runs": [
+      {
+        "seed": 24,
+        "arms": {
+          "stock-generated-24": {
+            "status": "passed",
+            "client": "passed",
+            "clock": {
+              "display_delay": 36.0,
+              "dispatch_delay": 41.968,
+              "base_second": 24,
+              "requested_delay": 39.017
+            },
+            "comparison": "equivalent"
+          },
+          "stock-control-24": {
+            "status": "passed",
+            "client": "passed",
+            "clock": {
+              "display_delay": 62.0,
+              "dispatch_delay": 71.518,
+              "base_second": 58,
+              "requested_delay": 66.302
+            }
+          }
+        }
+      },
+      {
+        "seed": 13,
+        "arms": {
+          "stock-generated-13": {
+            "status": "failed",
+            "client": "missing_reset",
+            "comparison": "pool_only_failure"
+          },
+          "stock-control-13": {
+            "status": "passed",
+            "client": "passed",
+            "clock": {
+              "display_delay": 70.0,
+              "dispatch_delay": 82.302,
+              "base_second": 50,
+              "requested_delay": 74.242
+            }
+          }
+        }
+      },
+      {
+        "seed": 13,
+        "arms": {
+          "stock-generated-13": {
+            "status": "passed",
+            "client": "passed",
+            "delivery": [
+              {
+                "status": 429,
+                "commit_ms": 6811,
+                "attempts_at_commit": 3,
+                "polled": true,
+                "quota_ms": 6824,
+                "reset_matches": true
+              },
+              {
+                "status": 200,
+                "commit_ms": 2591,
+                "attempts_at_commit": 3
+              }
+            ],
+            "clock": {
+              "display_delay": 70.0,
+              "dispatch_delay": 78.29,
+              "base_second": 50,
+              "requested_delay": 74.695
+            },
+            "comparison": "equivalent"
+          },
+          "stock-control-13": {
+            "status": "passed",
+            "client": "passed",
+            "delivery": [
+              {
+                "status": 429,
+                "commit_ms": 5887,
+                "attempts_at_commit": 1,
+                "polled": true,
+                "quota_ms": 5921,
+                "reset_matches": true
+              },
+              {
+                "status": 200,
+                "commit_ms": 1148,
+                "attempts_at_commit": 1
+              }
+            ],
+            "clock": {
+              "display_delay": 40.0,
+              "dispatch_delay": 44.404,
+              "base_second": 20,
+              "requested_delay": 42.073
+            }
+          }
+        }
+      }
+    ]
+  },
+  "delayed_route": {
+    "first_provider_frame_seconds": 11.5,
+    "scope": "Disposable native ASGI replay with synthetic client. Both arms failed the pre-commit requirement. The initial packaged failure lacks these timings.",
+    "seed": 13,
+    "arms": {
+      "stock-generated-13": {
+        "status": "failed",
+        "client": "failed",
+        "diagnostic": "streamed_quota",
+        "delivery": [
+          {
+            "status": 200,
+            "commit_ms": 10174,
+            "attempts_at_commit": 1,
+            "quota_ms": 15426,
+            "reset_matches": true
+          }
+        ],
+        "comparison": "inconclusive"
+      },
+      "stock-control-13": {
+        "status": "failed",
+        "client": "failed",
+        "diagnostic": "streamed_quota",
+        "delivery": [
+          {
+            "status": 200,
+            "commit_ms": 10164,
+            "attempts_at_commit": 1,
+            "quota_ms": 13600,
+            "reset_matches": true
+          }
+        ]
+      }
+    }
+  }
+}

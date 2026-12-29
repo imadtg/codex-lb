@@ -159,7 +159,8 @@ def check(state: Conversation, transport: str):
     target = state.step(event)
     if account != (target.owner if target.phase == "sent" else None):
         return "wrong_dispatch"
-    if movable and account is None:
+    # A binding limits dispatch. It does not erase a proven pool deadline.
+    if account is None and (movable or predict((state.pool[state.owner],)).retry is not None):
         _, deadline = select(state.pool, (0, 1))
         ticks = predict(state.pool).retry
         if deadline != (START + ticks * UNIT if ticks else None):
