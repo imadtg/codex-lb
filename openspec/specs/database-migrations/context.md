@@ -126,3 +126,7 @@ The small iterator adapter exists because Alembic's after-apply callback cannot
 report starts or failures. Real runner tests protect the integration with the
 pinned Alembic version. Background data phases and the benchmark policy in #1471
 remain separate from this partial implementation of #1470.
+
+### Backup ordering
+
+[Rotation](spec.md#requirement-sqlite-pre-migration-backup-rotation-removes-the-oldest-first) uses numeric tie-breaking because several backup attempts can share a second. A tenth backup sorts after the ninth even when a lexical sort disagrees. Retaining the newly written copy also protects recovery if the clock moves backwards.
