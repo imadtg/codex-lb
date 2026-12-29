@@ -111,14 +111,25 @@ def test_full_gate_continues_after_failure_without_scoring_a_partial_run(monkeyp
         return subprocess.CompletedProcess(cmd, int(cmd[2] == "scripts.virtual_routes"), "", "")
 
     monkeypatch.setattr(verify_continuity, "git", lambda *args: b"test-build")
-    monkeypatch.setattr(
-        verify_continuity, "stock", lambda: {"stock-late": "missing_reset", "client:stock-late": "missing_reset"}
-    )
+
+    def stock(*, required, report, faketime=None):
+        assert {
+            "stock-control-0",
+            "stock-generated-0",
+            "stock-control-5",
+            "stock-generated-5",
+        } | verify_continuity.REQUIRED == required
+        assert report.name == "paired.json"
+        return {"stock-late": "missing_reset", "client:stock-late": "missing_reset"}
+
+    monkeypatch.setattr(verify_continuity, "stock", stock)
+    monkeypatch.setattr(verify_continuity, "isolated_env", lambda *args: {})
     monkeypatch.setattr(subprocess, "run", fake)
     out = tmp_path / "reports"
     monkeypatch.setattr(sys, "argv", ["verify", "--out", str(out), "--provider", str(tmp_path / "report.json")])
     assert verify_continuity.main() == 1
     assert drivers == [
+        "scripts.paired_continuity",
         "scripts.audit_virtual_account",
         "scripts.audit_conversation",
         "scripts.audit_stress",
@@ -136,9 +147,9 @@ def test_joint_graph_and_fences_have_complete_coverage():
     from scripts.check_conversation import audit as explore
 
     report = explore()
-    assert report["states"] == 57600
-    assert report["edges"] == 771840
-    assert report["checks"] == 172800
+    assert report["states"] == 156800
+    assert report["edges"] == 2099840
+    assert report["checks"] == 470400
     assert report["fence_checks"] == 5 * 6**5
     assert not report["violations"]
 
@@ -161,7 +172,10 @@ def test_route_gate_requires_one_success_per_witness():
 
 def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
     import xml.etree.ElementTree as ET
+    from itertools import product
 
+    from scripts.virtual_conversation import RESUMES
+    from scripts.virtual_conversation import replay as conversation
     from scripts.virtual_lifecycle import (
         BOUNDARIES,
         CHALLENGES,
@@ -176,8 +190,17 @@ def test_lifecycle_gate_rejects_partial_or_duplicate_schedules():
     assert len(set(client_paths().values())) == 3 * 2 * 2
     assert len(set(transfer_paths().values())) == 4
     pools = list(pool_paths().values())
-    assert len(pools) == 4 and sum(0 in row for row in pools) == 1
-    assert {row.index(min(row)) for row in pools if 0 not in row} == {0, 1, 2}
+    assert sum(0 in path.delays for path in pools) == 1
+    assert {(path.delays.index(min(path.delays)), path.followup) for path in pools if path.scheduled} == set(
+        product(range(3), RESUMES.values())
+    )
+    refused = ("send", "quota", "1/short", "stop", "1/ready")
+    continuations = {conversation((*refused, action)) for action in RESUMES}
+    assert len(continuations) == len(RESUMES)
+    assert conversation((*refused, "new_request")) in continuations
+    assert conversation(("0/short",)) not in continuations
+    assert all(state.step("send").owner == 1 for state in continuations)
+    assert not set(RESUMES).intersection(conversation(("send", "accept", "quota")).actions())
     assert len(set(stream_paths().values())) == 2 * 3 * 4
     assert len(set(write_paths().values())) == 2 * 2 * 2 * (3 + 4 + 4)
     cases = ET.Element("testsuite")
@@ -248,7 +271,7 @@ def test_pool_report_keeps_silent_safety_failures_blocking(monkeypatch, tmp_path
     from scripts import verify_continuity as lab
 
     def stock(*, required):
-        assert required == lab.POOL and len(required) == 5
+        assert required == lab.POOL and len(required) == 11
         return {**dict.fromkeys(("client:" + name for name in required), "passed"), "stock-transfer": "failed"}
 
     monkeypatch.setattr(lab, "stock", stock)
@@ -323,3 +346,285 @@ def test_stress_detects_truncation_beyond_the_small_graph(monkeypatch, seed):
     replay = {}
     lab.sequence(failed_seed, step + 1, Counter(), replay)
     assert replay == errors
+
+
+def test_same_schedule_exposes_disagreement_and_shared_failures(tmp_path):
+    import xml.etree.ElementTree as ET
+    from dataclasses import replace
+
+    from scripts.paired_continuity import compare, logical, simulate
+    from scripts.verify_continuity import paired_results
+    from scripts.virtual_lifecycle import generated, paired_plans, representative_seeds
+
+    plans = paired_plans(range(64))
+    for first in range(64):
+        original, other = representative_seeds(first)
+        assert original == first < other < first + 10000
+        assert generated(first).scheduled != generated(other).scheduled
+        assert len(generated(other).delays) in (2, 4)
+    for plan in plans.values():
+        result = simulate(plan)
+        assert result == logical(plan)
+        # Agreement alone would bless a double execution in both drivers.
+        duplicate = replace(result, actions=result.actions + 1)
+        assert compare(plan, result, duplicate)["disagreement"] == ["actions"]
+        assert compare(plan, duplicate, duplicate)["violations"] == ["actions"]
+
+    seed = next(i for i in range(64) if plans[f"stock-generated-{i}"].scheduled)
+    cases = paired_plans([seed])
+    xml = tmp_path / "results.xml"
+    root = ET.Element("testsuite")
+    props = {}
+    for name, plan in cases.items():
+        case = ET.SubElement(root, "testcase", name=f"test_current_client[{name}]")
+        result = simulate(plan)
+        data = compare(plan, result, result)
+        data["clock"] = dict(display_delay=60, requested_delay=60, dispatch_delay=61, base_second=0)
+        props[name] = ET.SubElement(
+            ET.SubElement(case, "properties"), "property", name="paired", value=json.dumps(data)
+        )
+
+    def verdict():
+        ET.ElementTree(root).write(xml)
+        return paired_results(xml, [seed], dict.fromkeys(cases, "passed"))[f"stock-generated-{seed}"]
+
+    assert verdict()["comparison"] == "equivalent"
+    prop = props[f"stock-generated-{seed}"]
+    data = json.loads(prop.attrib["value"])
+    data["clock"]["dispatch_delay"] = 59
+    prop.set("value", json.dumps(data))
+    assert verdict()["comparison"] == "pool_only_failure"
+    del data["clock"]
+    prop.set("value", json.dumps(data))
+    assert verdict()["status"] == "inconclusive"
+    root.remove(root[0])
+    assert verdict()["status"] == "inconclusive"
+
+
+def test_overnight_prioritizes_witnesses_then_covers_reachable_interactions():
+    from itertools import combinations
+
+    from scripts.overnight_continuity import diverse, features
+    from scripts.virtual_lifecycle import generated
+
+    plans = {seed: features(generated(seed)) for seed in range(300)}
+    duplicate = next((a, b) for a, b in combinations(plans, 2) if plans[a] == plans[b])
+    choices = list(diverse(0, len(plans), [*duplicate, duplicate[0]]))
+    assert [c.seed for c in choices[:2]] == list(duplicate)
+    assert len(choices) == len(set(plans.values())) + 1
+    assert choices == list(diverse(0, len(plans), list(duplicate)))
+    for size, name in [(2, "pairs"), (3, "triples")]:
+        all_interactions = {group for plan in plans.values() for group in combinations(enumerate(plan), size)}
+        seen = set()
+        for choice in choices:
+            seen.update(combinations(enumerate(plans[choice.seed]), size))
+            assert getattr(choice, name) == (len(seen), len(all_interactions))
+        assert seen == all_interactions
+
+
+def test_overnight_keeps_earlier_failures_and_stops_before_timeout(tmp_path, monkeypatch):
+    from scripts import overnight_continuity as lab
+
+    folder = tmp_path / "campaign"
+    clock = [0]
+    monkeypatch.setattr(lab, "client_version", lambda: "test")
+    monkeypatch.setenv("LAB_SERVER", "lab")
+    monkeypatch.setattr(lab, "time", type("Clock", (), {"monotonic": lambda: clock[0]}))
+
+    def offline(module, *args):
+        if module == "scripts.paired_continuity":
+            lab.write(folder / "simulation.json", dict(violations={}, schedules=100, distinct_shapes=90))
+        elif module == "scripts.audit_equivalence":
+            lab.write(
+                folder / "workload.json", dict(workload=dict(counts=dict(ticks=45), turns=123), history=dict(samples=3))
+            )
+        else:
+            counts = dict(dispatch=524286, stop=1, quota=1, moves=1, continued=1, core=240, streams=1800)
+            lab.write(folder / "decisions.json", dict(violations={}, counts=counts))
+        return 0
+
+    def stock(*, required, report, faketime=None):
+        assert json.loads((folder / "progress.json").read_text())["status"] == "running"
+        clock[0] += 600
+        if clock[0] == 600:
+            return dict.fromkeys(required, "missing")
+        lab.write(report, {k: dict(status="passed", comparison="equivalent") for k in required})
+        return {prefix + k: "passed" for k in required for prefix in ("", "client:", "paired:")}
+
+    monkeypatch.setattr(lab, "offline", offline)
+    monkeypatch.setattr(lab, "stock", stock)
+    monkeypatch.setattr(lab, "routes", lambda *_: dict(status="passed"))
+    monkeypatch.setattr(lab, "challenge", lambda *_: dict(status="passed"))
+    assert lab.run(folder, 5, 30, 15) == 1
+    report = json.loads((folder / "progress.json").read_text())
+    assert report["stage"] == "finished"
+    assert report["status"] == "failed_or_incomplete"
+    assert report["comparisons"] == {"inconclusive": 1, "equivalent": 1}
+
+
+def test_packaged_batch_matches_individual_scoring(tmp_path, monkeypatch):
+    import subprocess
+    import xml.etree.ElementTree as ET
+
+    from scripts import overnight_continuity as lab
+    from scripts import verify_continuity
+    from scripts.paired_continuity import compare, logical
+    from scripts.virtual_lifecycle import paired_plans
+
+    seeds = [21, 3, 4, 5]
+    plans = paired_plans(seeds)
+    monkeypatch.setenv("LAB_SERVER", sys.executable)
+    monkeypatch.setenv("LAB_CODEX", sys.executable)
+    monkeypatch.setattr(verify_continuity, "isolated_env", lambda *args: {})
+    calls = []
+
+    def execute(cmd, **kwargs):
+        xml = Path(next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("--junitxml=")))
+        root = ET.Element("testsuite")
+        names = [arg.split("[")[-1].rstrip("]") for arg in cmd if "::" in arg]
+        calls.append(names)
+        for name in names:
+            if name == "stock-generated-3":
+                continue
+            for _ in range(2 if name == "stock-control-4" else 1):
+                test = ET.SubElement(root, "testcase", name=f"test_current_client[{name}]")
+                props = ET.SubElement(test, "properties")
+                ET.SubElement(props, "property", name="client_outcome", value="passed")
+                plan = plans[name]
+                outcome = logical(plan)
+                data = compare(plan, outcome, outcome)
+                if plan.scheduled:
+                    data["clock"] = dict(base_second=0, display_delay=60, requested_delay=60, dispatch_delay=61)
+                if name == "stock-generated-5":
+                    data["packaged"]["actions"] += 1
+                ET.SubElement(props, "property", name="paired", value=json.dumps(data))
+        ET.ElementTree(root).write(xml)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", execute)
+    single = [lab.paired_batch(tmp_path, [n])[0] for n in seeds]
+    expected = [json.loads((tmp_path / f"pair-{n}.json").read_text()) for n in seeds]
+    assert lab.paired_batch(tmp_path, seeds) == single
+    assert [r["status"] for r in single] == ["passed"] + ["failed_or_incomplete"] * 3
+    assert [json.loads((tmp_path / f"pair-{n}.json").read_text()) for n in seeds] == expected
+    assert calls[-1] == sum(calls[:-1], [])
+    # Passing ordinary reports cannot stand in for missing acceleration evidence.
+    row = lab.paired_batch(tmp_path, [21], faketime=Path(sys.executable))[0]
+    assert row["comparison"] == "inconclusive"
+    with pytest.raises(ValueError, match="distinct"):
+        lab.paired_batch(tmp_path, [21, 21])
+
+
+def test_clock_calibration_compares_policy_at_every_minute_phase():
+    from copy import deepcopy
+
+    from scripts.calibrate_clients import differences
+    from scripts.paired_continuity import compare, logical
+    from scripts.virtual_lifecycle import paired_plans
+
+    seeds = [1571867013, 1571865892]
+    plans = paired_plans(seeds)
+
+    def observation(phase, accelerated):
+        rows = {}
+        for name, plan in plans.items():
+            target = logical(plan)
+            row = compare(plan, target, target)
+            row.update(status="passed", client="passed")
+            if accelerated:
+                row["acceleration"] = dict(restored=name != f"stock-control-{seeds[0]}", skipped_seconds=0)
+            if plan.scheduled:
+                display = (1 + (phase + min(plan.delays)) // 60) * 60 - phase
+                if accelerated:
+                    row["acceleration"]["skipped_seconds"] = max(0, display - min(plan.delays) - 5)
+                row["clock"] = dict(
+                    base_second=phase, display_delay=display, requested_delay=display + 2, dispatch_delay=display + 4
+                )
+            rows[name] = row
+        return rows
+
+    original = observation(0, False)
+    for phase in range(60):
+        assert differences(seeds, original, observation(phase, True)) == []
+    name = f"stock-generated-{seeds[0]}"
+    fast = observation(0, True)
+    for key, field, value in [
+        ("clock", "requested_delay", 59),
+        ("clock", "dispatch_delay", 61),
+        ("clock", "display_delay", min(plans[name].delays)),
+        ("packaged", "actions", 2),
+        ("packaged", "recipient", 99),
+        ("packaged", "history", []),
+        ("acceleration", "skipped_seconds", 37),
+        ("acceleration", "restored", False),
+    ]:
+        altered = deepcopy(fast)
+        altered[name][key][field] = value
+        assert differences(seeds, original, altered)
+    del fast[name]
+    assert differences(seeds, original, fast)
+
+
+def test_snapshot_restores_project_only(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from tests.integration.client_acceleration import ProjectSnapshot
+
+    snapshot = ProjectSnapshot(tmp_path)
+    assert not snapshot.prepare()
+    database = snapshot.home / "project.db"
+    with closing(sqlite3.connect(database, autocommit=True)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        for table in ("threads", "runs", "projects"):
+            db.execute(f"CREATE TABLE orchestration_v2_projection_{table}(id INTEGER)")
+        db.execute("INSERT INTO orchestration_v2_projection_projects VALUES (42)")
+        snapshot.capture(database)
+        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (1)")
+    for _ in range(2):
+        assert snapshot.prepare()
+        assert not database.exists()
+        with closing(sqlite3.connect(snapshot.home / "server/userdata/statev2.sqlite", autocommit=True)) as db:
+            assert db.execute("SELECT * FROM orchestration_v2_projection_projects").fetchall() == [(42,)]
+            assert not db.execute("SELECT * FROM orchestration_v2_projection_threads").fetchall()
+            db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (2)")
+        with pytest.raises(AssertionError):
+            snapshot.capture(snapshot.home / "server/userdata/statev2.sqlite")
+
+
+def test_virtual_clock_rejects_missing_interceptor(tmp_path, monkeypatch):
+    import time
+
+    from tests.integration.client_acceleration import advance
+
+    offset = tmp_path / "clock"
+    offset.write_text("+0")
+    monkeypatch.setenv("FAKETIME_TIMESTAMP_FILE", str(offset))
+    assert advance(time.time() + 1) == 0
+    assert offset.read_text() == "+0"
+    with pytest.raises(AssertionError, match="independently"):
+        advance(time.time() + 50)
+
+
+def test_step_requires_the_matching_armed_t3_recovery(monkeypatch):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from datetime import UTC, datetime
+
+    from tests.integration import client_acceleration as lab
+
+    now = int(time.time())
+    monkeypatch.setattr(lab, "advance", lambda reset: reset - now)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, payload_json TEXT)")
+        metadata = {"runId": "failed", "resetAt": datetime.fromtimestamp(now + 50, UTC).isoformat(), "autoResume": True}
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('x', ?)",
+            (json.dumps({"limitRecovery": metadata}),),
+        )
+        assert lab.advance_when_armed(db, "x", "failed", now + 50, time.monotonic() + 1, opening=now) == 50
+        with pytest.raises(AssertionError):
+            lab.advance_when_armed(db, "x", "failed", now + 51, time.monotonic() + 1, opening=now)
+        assert not lab.advance_when_armed(db, "x", "failed", now + 50, time.monotonic() + 0.01, opening=now + 30)
+        assert not lab.advance_when_armed(db, "x", "other", now + 50, time.monotonic() + 0.01, opening=now)

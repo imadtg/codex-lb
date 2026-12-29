@@ -14,7 +14,18 @@ from app.core.balancer.logic import failover_decision, select_account
 from app.modules.proxy.replay_relocation import RelocationInputs, VerifiedCodexPrefix, decide_relocation
 from scripts.check_virtual_account import START, UNIT, Adapter, encode
 from scripts.virtual_account import Pool, predict, shrink
-from scripts.virtual_conversation import BINDING, HISTORY, PHASE, TRANSPORT, WINDOW, Conversation, graph, replay
+from scripts.virtual_conversation import (
+    ANSWERED,
+    BINDING,
+    HISTORY,
+    PHASE,
+    RESUMES,
+    TRANSPORT,
+    WINDOW,
+    Conversation,
+    graph,
+    replay,
+)
 
 # Synthetic, distinct content lets exact equality expose both loss and duplication.
 ASK = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "one"}]}
@@ -32,17 +43,31 @@ OUTPUT = {
 }
 
 
-def inputs(history, binding, phase, transport, image=False, switched=False):
+def unanswered(steps):
+    """Distinct values expose reordering even between two identical roles."""
+    for index, step in enumerate(steps):
+        yield {
+            "type": "message",
+            "role": "developer" if step == "update" else "user",
+            "content": [{"type": "input_text", "text": f"{step}-{index}"}],
+        }
+
+
+def inputs(history, binding, phase, transport, image=False, switched=False, followup=""):
     ask = ASK
     if image:
         ask = {**ASK, "content": [*ASK["content"], {"type": "input_image", "image_url": "data:image/png;base64,AA=="}]}
     prefix = [PREFIX[history], ask] if history in PREFIX else [ask]
-    reply = [OUTPUT[history], ANSWER] if history in OUTPUT else [ANSWER]
+    answer = {**ANSWER, "phase": "final_answer"} if followup else ANSWER
+    reply = [OUTPUT[history], answer] if history in OUTPUT else [answer]
     manifest = {}
     if history in ("pending", "settled"):
         reply = [CALL]
         manifest = {"call_one": "function_call"}
     suffix = [RESULT] if history == "settled" else [NEXT]
+    if followup:
+        assert history in ANSWERED
+        suffix = list(unanswered(RESUMES[followup]))
     expected = [*prefix, *reply, *suffix]
     # Do not share mutable wire values with the expected transcript.
     body = {"model": "gpt-6.3-astra" if switched else "gpt-5.4", "input": json.loads(json.dumps(expected))}
@@ -70,7 +95,7 @@ def inputs(history, binding, phase, transport, image=False, switched=False):
         payload=body,
         durable_transcript=chain,
         codex_prefix=proof,
-        evidence="ambiguous" if ambiguous else "none" if phase in ("sent", "stopped") else "definitive",
+        evidence="ambiguous" if ambiguous else "none" if phase in ("sent", "stopped", "waiting") else "definitive",
         routing_strategy="single_account" if binding == "single" else "round_robin",
         input_file_pinned=binding == "file",
         turn_state_owned=binding == "turn",
@@ -84,8 +109,8 @@ def inputs(history, binding, phase, transport, image=False, switched=False):
 
 
 @cache
-def relocation(history, binding, phase, transport, image, switched):
-    expected, params = inputs(history, binding, phase, transport, image, switched)
+def relocation(history, binding, phase, transport, image, switched, followup):
+    expected, params = inputs(history, binding, phase, transport, image, switched, followup)
     verdict = decide_relocation(params)
     if not verdict.movable:
         return False, None if verdict.body is None else "body_on_decline"
@@ -105,7 +130,9 @@ def select(pool: Pool, ids: tuple[int, ...]):
 
 
 def check(state: Conversation, transport: str):
-    movable, error = relocation(state.history, state.binding, state.phase, transport, state.image, state.switched)
+    movable, error = relocation(
+        state.history, state.binding, state.phase, transport, state.image, state.switched, state.followup
+    )
     if movable != state.may_move:
         return "unsafe_replay" if movable else "stranded_history"
     if error:
@@ -120,7 +147,7 @@ def check(state: Conversation, transport: str):
         )
         if (action == "failover_next") != (state.may_move and 1 - state.owner in predict(state.pool).allowed):
             return "wrong_failover"
-        if state.phase in ("sent", "accepted", "visible", "stopped"):
+        if state.phase in ("sent", "accepted", "visible", "stopped", "waiting"):
             return None
     # Dispatch only to a current owner or to an eligible replacement.
     # A refused owner still contributes evidence to a pooled deadline.
@@ -236,11 +263,13 @@ def audit():
         for transport in TRANSPORT:
             error = check(dest, transport)
             if error:
-                key = error + "/" + transport + "/" + dest.history
+                key = error + "/" + transport + "/" + dest.history + ("/" + dest.followup if dest.followup else "")
                 if key not in errors:
                     errors[key] = reduce_witness((*path, event), transport, error)
-    expected = len(HISTORY) * len(BINDING) * len(PHASE) * 2 * len(WINDOW) ** 2 * 4
-    if edges.total() != 771840 or len(seen) != expected:
+    combinations = len(BINDING) * 2 * len(WINDOW) ** 2 * 4
+    expected = combinations * len(PHASE) * (len(HISTORY) + len(ANSWERED) * len(RESUMES))
+    expected += combinations * len(ANSWERED)  # waiting for manual or automatic continuation
+    if len(seen) != expected or any(edges[event] != combinations * len(ANSWERED) for event in RESUMES):
         errors["coverage"] = ()
     return dict(
         fence_checks=check_fences(errors),

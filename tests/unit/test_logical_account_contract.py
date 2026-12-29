@@ -143,13 +143,17 @@ def test_unapproved_integer_partition_breaks_the_proof(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("c++"), reason="compiled campaign needs a C++20 compiler")
-@pytest.mark.parametrize("paced", [False, True])
-def test_compiled_stream_conserves_turns(paced):
-    result, examples = audit.campaign(19, 4096, 32, paced=paced)
+@pytest.mark.parametrize("paced,churn", [(False, False), (True, False), (True, True)])
+def test_compiled_stream_conserves_turns(paced, churn):
+    result, examples = audit.campaign(19, 4096, 32, paced=paced, churn=churn)
     assert not result["violations"]
     counts = result["counts"]
+    assert (counts["changes"] > 0) is churn
+    assert (counts["during_dispatch"] > 0) is churn
     assert counts["completed"] + counts["refusals"] + counts["stopped"] == 4096
     assert counts["lookups"] == 4096 + counts["refusals"] - counts["after_acceptance"]
     assert counts["overlap"] and counts["ticks"] and counts["rare"]
     assert len({e[0] for e in examples}) == len(examples) == 32 + counts["rare"]
-    assert not audit.replays(19, examples)["violations"]
+    histories = audit.replays(19, examples)
+    assert histories["counts"]["resumed"] > 0
+    assert not histories["violations"]

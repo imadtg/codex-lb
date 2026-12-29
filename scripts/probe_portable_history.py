@@ -56,6 +56,49 @@ def trial(accounts: list[Credential], model: str, version: str, case: str, sourc
         )
 
     code = secrets.token_hex(10)
+    if case == "resume":
+        # Named values make omissions independently scoreable, even when
+        # nothing in the continuation reveals the answer.
+        alpha, beta, gamma = (secrets.token_hex(4) for _ in range(3))
+        first = user(f"Save ALPHA={alpha} for later. Reply only OK.")
+        origin = send(source, [first])
+        if origin["terminal"] != "response.completed" or origin["text"].strip() != "OK":
+            raise ValueError("Missing source acknowledgement")
+        prior = [
+            first,
+            {"role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": "OK"}]},
+        ]
+        update = {"role": "developer", "content": [{"type": "input_text", "text": f"Save BETA={beta} for later."}]}
+        unanswered = user(f"Save GAMMA={gamma} for later.")
+        resume = user(
+            "Continue where you left off. Copy the values of ALPHA, BETA and GAMMA in order, separated by spaces. "
+            "Use UNKNOWN for a missing value. No labels."
+        )
+        for arm, index, tail, expected in [
+            ("same", source, [update, unanswered], f"{alpha} {beta} {gamma}"),
+            ("other", target, [update, unanswered], f"{alpha} {beta} {gamma}"),
+            ("as_user", target, [{**update, "role": "user"}, unanswered], f"{alpha} {beta} {gamma}"),
+            ("no_update", target, [unanswered], f"{alpha} UNKNOWN {gamma}"),
+            ("no_request", target, [update], f"{alpha} {beta} UNKNOWN"),
+        ]:
+            report(arm, send(index, [*prior, *tail, resume]), expected)
+        # Instruction following is a different observation from repeating
+        # a developer-provided value. Change only the requested separator.
+        rule = {
+            "role": "developer",
+            "content": [{"type": "input_text", "text": "Use a slash instead of the default separator for pairs."}],
+        }
+        pair = user(
+            "Continue where you left off. Print only the ALPHA and GAMMA values in order. "
+            "The default separator is a comma. No spaces."
+        )
+        for arm, index, instructions, separator in [
+            ("rule_same", source, [rule], "/"),
+            ("rule_other", target, [rule], "/"),
+            ("no_rule", target, [], ","),
+        ]:
+            report(arm, send(index, [*prior, *instructions, unanswered, pair]), alpha + separator + gamma)
+        return
     if case == "long":
         receipts = [secrets.token_hex(5) for _ in range(64)]
         history = [user("Collect receipts from the calls.")]
@@ -154,7 +197,7 @@ def trial(accounts: list[Credential], model: str, version: str, case: str, sourc
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=["compaction", "delivery", "long", "relay"])
+    parser.add_argument("case", choices=["compaction", "delivery", "long", "relay", "resume"])
     parser.add_argument("--model", choices=["gpt-5.6-luna", "gpt-6-luna"], required=True)
     parser.add_argument("--client-version", default=CODEX_VERSION)
     parser.add_argument("--source", choices=range(3), type=int, default=0)

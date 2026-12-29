@@ -1,0 +1,51 @@
+{
+  "model": "gpt-6-luna",
+  "client_version_header": "0.180.0",
+  "date": "2026-12-28",
+  "plan": "free",
+  "source": "direct synthetic requests",
+  "notes": "Two disjoint pairs. Relay, compaction, named values and separator rules used independent synthetic histories. Contains tests each whitespace-separated expected token including UNKNOWN. Loading errors before a batch completed were not scored.",
+  "fields": ["http", "terminal", "codes", "exact", "contains"],
+  "pairs": [
+    {
+      "relay/same": [200, "response.completed", [], true, [true]],
+      "relay/chain_same": [200, "response.completed", [], true, [true]],
+      "relay/other": [200, "response.completed", [], true, [true]],
+      "relay/chain": [200, "response.completed", [], true, [true]],
+      "relay/orphan": [200, "error", ["validation_error"], false, [false]],
+      "compaction/same": [200, "response.completed", [], true, [true]],
+      "compaction/other": [200, "response.completed", [], true, [true]],
+      "compaction/strip": [200, "response.completed", [], true, [true]],
+      "compaction/corrupt": [400, null, ["invalid_encrypted_content"], false, [false]],
+      "compaction/empty": [200, "response.completed", [], false, [false]],
+      "resume/same": [200, "response.completed", [], false, [true, false, true]],
+      "resume/other": [200, "response.completed", [], false, [true, false, true]],
+      "resume/as_user": [200, "response.completed", [], true, [true, true, true]],
+      "resume/no_update": [200, "response.completed", [], true, [true, true, true]],
+      "resume/no_request": [200, "response.completed", [], true, [true, true, true]],
+      "resume/rule_same": [200, "response.completed", [], true, [true]],
+      "resume/rule_other": [200, "response.completed", [], true, [true]],
+      "resume/no_rule": [200, "response.completed", [], true, [true]]
+    },
+    {
+      "relay/same": [200, "response.completed", [], true, [true]],
+      "relay/chain_same": [200, "response.completed", [], true, [true]],
+      "relay/other": [200, "response.completed", [], true, [true]],
+      "relay/chain": [200, "response.completed", [], true, [true]],
+      "relay/orphan": [200, "error", ["validation_error"], false, [false]],
+      "compaction/same": [200, "response.completed", [], false, [false]],
+      "compaction/other": [200, "response.completed", [], true, [true]],
+      "compaction/strip": [200, "response.completed", [], true, [true]],
+      "compaction/corrupt": [400, null, ["invalid_encrypted_content"], false, [false]],
+      "compaction/empty": [200, "response.completed", [], false, [false]],
+      "resume/same": [200, "response.completed", [], false, [true, false, true]],
+      "resume/other": [200, "response.completed", [], false, [true, false, true]],
+      "resume/as_user": [200, "response.completed", [], true, [true, true, true]],
+      "resume/no_update": [200, "response.completed", [], true, [true, true, true]],
+      "resume/no_request": [200, "response.completed", [], true, [true, true, true]],
+      "resume/rule_same": [200, "response.completed", [], true, [true]],
+      "resume/rule_other": [200, "response.completed", [], true, [true]],
+      "resume/no_rule": [200, "response.completed", [], true, [true]]
+    }
+  ]
+}

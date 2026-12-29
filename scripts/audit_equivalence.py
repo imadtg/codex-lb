@@ -19,7 +19,7 @@ from typing import Any, get_args
 from app.core.balancer import logic
 from app.core.balancer.types import FailureClass
 from app.modules.proxy import replay_relocation
-from scripts.check_conversation import ANSWER, ASK, CALL, NEXT, OUTPUT, PREFIX, RESULT, inputs
+from scripts.check_conversation import ANSWER, ASK, CALL, NEXT, OUTPUT, PREFIX, RESULT, inputs, unanswered
 from scripts.check_virtual_account import START, UNIT, audit, encode
 from scripts.virtual_account import Member, predict
 from scripts.virtual_conversation import BINDING, TRANSPORT, Conversation
@@ -100,7 +100,9 @@ def select(pool):
     return index, error
 
 
-def campaign(seed, turns, samples, *, paced=False):
+def campaign(seed, turns, samples, *, paced=False, churn=False):
+    if churn and not paced:
+        raise ValueError("churn requires paced execution")
     profile = json.loads(PROFILE.read_text())
     shapes = [key.replace("+", " ") for key, weight in profile["histories"].items() for _ in range(weight)]
     widths = [key for key, weight in profile["pools"].items() for _ in range(weight)]
@@ -118,7 +120,7 @@ def campaign(seed, turns, samples, *, paced=False):
         timings = [key for key, weight in data["timing"].items() for _ in range(weight)]
         if len(timings) != data["requests"] or not timings:
             raise ValueError("invalid timing profile")
-    wire.extend([str(len(timings)), *timings])
+    wire.extend([str(len(timings)), *timings, str(int(churn))])
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "events"
         subprocess.run(
@@ -145,10 +147,13 @@ def campaign(seed, turns, samples, *, paced=False):
         elif kind in ("S", "R"):
             counts["rare" if kind == "R" else "regular"] += 1
             examples.append(numbers)
+        elif kind == "C":
+            counts["changes"], counts["during_dispatch"] = numbers
         elif kind == "T":
             counts.update(dict(zip(TOTALS, numbers, strict=True)))
     if (
-        frequencies.total() != turns
+        "changes" not in counts
+        or frequencies.total() != turns
         or counts["regular"] != samples
         or counts["completed"] + counts["refusals"] + counts["stopped"] != turns
     ):
@@ -159,6 +164,7 @@ def campaign(seed, turns, samples, *, paced=False):
     return dict(
         seed=seed,
         paced=paced,
+        churn=churn,
         turns=turns,
         shape_total_variation=distance,
         compiled_seconds=elapsed,
@@ -168,7 +174,7 @@ def campaign(seed, turns, samples, *, paced=False):
     ), examples
 
 
-def history_case(prefix, suffix, kind, binding, phase, transport):
+def history_case(prefix, suffix, kind, binding, phase, transport, steps=()):
     """Give every visible message a distinct position and an independent expected copy."""
     _, params = inputs("text", binding, phase, transport)
     items = []
@@ -177,14 +183,19 @@ def history_case(prefix, suffix, kind, binding, phase, transport):
         items.append({**template, "content": [{**template["content"][0], "text": str(i)}]})
     if kind == "compact" and prefix >= 3:
         items[1] = PREFIX["compact"]
-    # Use output metadata to fill the exact measured gap before the fresh user message.
-    extras: list[dict[str, Any]] = [{**OUTPUT["reasoning"], "encrypted_content": str(i)} for i in range(suffix - 2)]
+    # Reserve room for every retained input before filling the measured gap.
+    spare = suffix - 1 - (len(steps) or 1)
+    if spare < int(kind == "search"):
+        raise ValueError("history does not fit")
+    extras: list[dict[str, Any]] = [{**OUTPUT["reasoning"], "encrypted_content": str(i)} for i in range(spare)]
     if kind == "search" and extras:
         extras[0] = OUTPUT["search"]
     manifest = {}
     if kind in ("pending", "settled"):
         manifest = {"call_one": "function_call"}
         items.extend([*extras, CALL, RESULT if kind == "settled" else NEXT])
+    elif steps:
+        items.extend([*extras, {**ANSWER, "phase": "final_answer"}, *unanswered(steps)])
     else:
         items.extend([*extras, ANSWER, NEXT])
     payload = {**params.payload, "input": items}
@@ -205,6 +216,8 @@ def replays(seed, examples):
     rng = random.Random(seed)
     errors = {}
     checks = Counter()
+    # Keep the existing draw of shape, history class and transport stable.
+    messages = random.Random(f"followups-{seed}")
     for turn, p, q, active, owner, chosen, width, failure in examples:
         kind = rng.choice(("text", "search", "compact", "settled", "pending"))
         if (kind == "search" and q < 3) or (kind == "compact" and p < 3):
@@ -214,6 +227,17 @@ def replays(seed, examples):
         )
         binding = rng.choice(BINDING) if active and owner >= 0 and rng.randrange(3) == 0 else "portable"
         case = [kind, binding, phase, rng.choice(TRANSPORT)]
+        room = q - 1 - int(kind == "search")
+        minimum = 2 + int(kind == "search")
+        if kind not in ("pending", "settled") and room >= 2 and messages.getrandbits(1):
+            steps = messages.choices(("request", "update"), k=messages.randint(1, room - 1))
+            steps[messages.randrange(len(steps))] = "request"
+            steps.append("continue")
+            case.append(steps)
+            minimum += len(steps) - 1
+            checks["resumed"] += 1
+            checks["with_update"] += int("update" in steps)
+            checks["multiple_unanswered"] += int(steps.count("request") > 1)
         checks[kind] += 1
         checks["long" if p >= 40 else "short"] += 1
         if chosen >= 0 and owner >= 0 and chosen != owner:
@@ -222,8 +246,8 @@ def replays(seed, examples):
         if issue and issue not in errors:
             # Keep a direct witness, then reduce the two independent lengths.
             a, b = p, q
-            for x, y in ((1, q), (3, q), (p, 2), (1, 2), (3, 2)):
-                if x <= a and y <= b and history_case(x, y, *case) == issue:
+            for x, y in ((1, q), (3, q), (p, minimum), (1, minimum), (3, minimum)):
+                if (kind != "compact" or x >= 3) and x <= a and y <= b and history_case(x, y, *case) == issue:
                     a, b = x, y
             errors[issue] = dict(turn=turn, original=[p, q, *case], reduced=[a, b, *case])
     return dict(samples=len(examples), counts=checks, violations=errors)
@@ -242,6 +266,7 @@ def route_shapes(examples):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--churn", action="store_true", help="inject independent changes during the paced workload")
     parser.add_argument("--paced", action="store_true", help="sample joint gaps, durations and session reuse")
     parser.add_argument("--seed", type=int, default=1228)
     parser.add_argument("--turns", type=int, default=1000000)
@@ -252,7 +277,7 @@ def main():
     if not (0 <= args.seed < 2**64 and 1 <= args.samples <= min(1000000, args.turns) and args.turns <= 10**12):
         parser.error("invalid workload size or seed")
     start = perf_counter()
-    workload, examples = campaign(args.seed, args.turns, args.samples, paced=args.paced)
+    workload, examples = campaign(args.seed, args.turns, args.samples, paced=args.paced, churn=args.churn)
     if args.route_shapes:
         args.route_shapes.write_text(json.dumps(route_shapes(examples)) + "\n")
     results = dict(

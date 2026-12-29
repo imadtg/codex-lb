@@ -55,6 +55,12 @@ int main() {
     for (auto &t : timing)
         if (!(std::cin >> t.gap >> t.duration >> t.rank) || t.gap < 0 || t.gap > 604800 ||
             t.duration < 0 || t.duration > 86400 || t.rank < 0 || t.rank > 8) return 2;
+    int churn;
+    if (!(std::cin >> churn) || (churn != 0 && churn != 1)) return 2;
+    // Separate environment stream. Sampling a credential change must not change
+    // the clock or select a different history for the next user event.
+    std::mt19937_64 environment(seed ^ 0x58ADF02AULL);
+    Count transitions = 0, in_flight = 0;
     std::array<int, 4> state{};
     std::array<Count, 4> generation{};
     int seconds = 0;
@@ -143,6 +149,16 @@ int main() {
         }
         int active = 0;
         for (const auto &s : sessions) active += s.pending.account >= 0;
+        if (churn && environment() % 8 == 0) {
+            int member = environment() % w;
+            int next = environment() % radix;
+            if (state[member] != next) {
+                ++transitions;
+                in_flight += std::any_of(sessions.begin(), sessions.end(),
+                    [&](const auto &thread) { return thread.pending.account == member; });
+                update(member, next);
+            }
+        }
         // Move the recurring session to the front, evicting the oldest on a miss.
         if (!timing.empty()) {
             auto slot = sessions.begin() + std::min(t.rank, 7);
@@ -159,9 +175,13 @@ int main() {
         ++frequencies[index];
         const auto &shape = shapes[index];
         int chosen = select();
+        // Always draw independently in churn mode, even when dispatch stops.
+        // Keep the old seed stream unchanged for the original campaign.
+        int refusal = 0;
+        if (churn && rng() % 100 == 0) refusal = 2 + rng() % 4;
         if (chosen < 0) ++stopped;
         else {
-            int failure = rng() % (timing.empty() ? 12 : 100) == 0 ? 2 + rng() % 4 : 0;
+            int failure = churn ? refusal : rng() % (timing.empty() ? 12 : 100) == 0 ? 2 + rng() % 4 : 0;
             s.pending = {chosen, generation[chosen], timing.empty() ? int(1 + rng() % 7) : t.duration, failure};
         }
         bool &covered = seen[w][active > 0][s.owner >= 0 && chosen >= 0 && s.owner != chosen][s.pending.failure];
@@ -181,6 +201,7 @@ int main() {
         for (size_t k = 0; k < tables[width].size(); ++k)
             if (auto visits = tables[width][k].visits)
                 std::cout << "P " << width << ' ' << k << ' ' << visits << '\n';
+    std::cout << "C " << transitions << ' ' << in_flight << '\n';
     std::cout << "T " << clock << ' ' << overlap << ' ' << stale << ' ' << complete << ' '
               << refused << ' ' << stopped << ' ' << moves << ' ' << accepted_failure << '\n';
     return complete + refused + stopped == turns && sample == samples ? 0 : 1;

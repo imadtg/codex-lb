@@ -10,6 +10,7 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,8 @@ from app.db.session import SessionLocal
 from app.dependencies import get_proxy_service_for_app
 from app.modules.proxy.account_cache import get_account_selection_cache
 from app.modules.usage.repository import UsageRepository
-from scripts.virtual_lifecycle import client_paths, pool_paths, transfer_paths
+from scripts.paired_continuity import Outcome, compare, simulate
+from scripts.virtual_lifecycle import client_paths, journeys, paired_plans
 from tests.integration.test_downstream_continuity import (  # noqa: F401
     NATIVE,
     _cleanup_http_bridge_sessions,
@@ -35,7 +37,10 @@ from tests.integration.test_downstream_continuity import (  # noqa: F401
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(not os.getenv("LAB_CODEX"), reason="explicit isolated Codex binary required"),
+    pytest.mark.skipif(
+        not os.getenv("LAB_CODEX") and os.getenv("LAB_DRIVER") not in ("native", "v1"),
+        reason="explicit isolated Codex binary required",
+    ),
 ]
 
 
@@ -169,17 +174,123 @@ env_key="LAB_KEY"
         th.join(3)
 
 
+PLANS = journeys()
+PLANS.update(paired_plans(map(int, os.getenv("LAB_TRACE_SEEDS", "").split())))
+
+
+def history(items, *, delta=False):
+    """Read only the synthetic portion. Retain exact text for the local wire check."""
+    result = []
+    for item in items:
+        kind = item.get("type", "message")
+        if kind in ("function_call", "function_call_output"):
+            result.append((kind, item["call_id"], item.get("name"), item.get("arguments"), item.get("output")))
+        elif kind == "message":
+            parts = tuple(part.get("text") for part in item["content"])
+            if delta or result or (item["role"] == "user" and "Say OK." in str(parts)):
+                result.append((item["role"], *parts))
+    return result
+
+
+def labels(messages):
+    """Unknown data is a mismatch. Do not put client text in comparison reports."""
+    events = []
+    for role, *parts in messages:
+        if role == "function_call" and parts[:2] == ["call_plan", "update_plan"]:
+            events.append("call")
+        elif role == "function_call_output" and parts[0] == "call_plan" and parts[-1] == "Plan updated":
+            events.append("result")
+        elif role == "assistant" and parts == ["OK"]:
+            events.append("answer")
+        elif role == "developer" and parts == ["Retain context."]:
+            events.append("update")
+        elif role == "user" and len(parts) == 1:
+            text = parts[0].splitlines()[-1]
+            keys = {"Say OK.": "start", "Say OK again.": "request", "Continue where you left off.": "continue"}
+            if text.startswith("Warmup ") and text[7:-1].isdigit():
+                keys[text] = "warm-" + text[7:-1]
+            events.append(keys.get(text, "unexpected"))
+        else:
+            events.append("unexpected")
+    return tuple(events)
+
+
+PLAN_ARGS = json.dumps({"plan": [{"step": "Verify synthetic input", "status": "completed"}]})
+
+
+async def emit_plan(ws):
+    """Ask real Codex to perform just a local plan update. No shell or external tools."""
+    item = {
+        "type": "function_call",
+        "name": "update_plan",
+        "call_id": "call_plan",
+        "id": "fc_demo",
+        "arguments": PLAN_ARGS,
+        "status": "completed",
+    }
+    for event in [
+        {"type": "response.created", "response": {"id": "resp_plan", "status": "in_progress"}},
+        {
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": dict(item, status="in_progress", arguments=""),
+        },
+        {
+            "type": "response.function_call_arguments.delta",
+            "output_index": 0,
+            "item_id": "fc_demo",
+            "delta": item["arguments"],
+        },
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {
+            "type": "response.completed",
+            "response": {
+                "id": "resp_plan",
+                "object": "response",
+                "status": "completed",
+                "output": [item],
+                "usage": {"input_tokens": 10, "output_tokens": 1, "total_tokens": 11},
+            },
+        },
+    ]:
+        await ws._messages.put(_FakeUpstreamMessage("text", text=json.dumps(event)))
+
+
+@pytest.fixture(scope="session")
+def client_batch(tmp_path_factory):
+    if not os.getenv("LAB_REUSE"):
+        yield None
+        return
+    from tests.integration.client_acceleration import ClientBatch
+
+    batch = ClientBatch(tmp_path_factory.mktemp("batch"))
+    # Hold the listening socket throughout the batch. No other process can
+    # claim a live client's endpoint between isolated proxy fixtures.
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler) as listener:
+        batch.listener = listener
+        try:
+            yield batch
+        finally:
+            batch.close()
+
+
+@pytest.fixture(scope="session")
+def client_snapshot(tmp_path_factory):
+    if os.getenv("LAB_ACCELERATE") == "1" and not os.getenv("LAB_REUSE"):
+        from tests.integration.client_acceleration import ProjectSnapshot
+
+        return ProjectSnapshot(tmp_path_factory.mktemp("template"))
+    return None
+
+
 @pytest.mark.parametrize(
     "case",
     [
         "single",
         *client_paths(),
-        *transfer_paths(),
-        *pool_paths(),
+        *PLANS,
         "stock-owner",
         "stock-silent",
-        "stock-schedule",
-        "stock-schedule-restart",
         "spare",
         "accepted",
         "delayed",
@@ -191,8 +302,12 @@ env_key="LAB_KEY"
         "disconnect",
     ],
 )
-async def test_current_client(async_client, app_instance, monkeypatch, tmp_path, case, request):
-    if case.startswith("stock-") and not os.getenv("LAB_SERVER"):
+async def test_current_client(
+    async_client, app_instance, monkeypatch, tmp_path, case, request, client_snapshot, client_batch
+):
+    driver = os.getenv("LAB_DRIVER", "packaged")
+    synthetic = driver in ("native", "v1")
+    if case.startswith("stock-") and not synthetic and not os.getenv("LAB_SERVER"):
         pytest.skip("packaged lab server required")
 
     def blocked(*a, **kw):
@@ -201,15 +316,40 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     monkeypatch.setattr(socket.socket, "connect", blocked)
     _install_bridge_settings(monkeypatch, enabled=True)
     path = client_paths().get(case)
-    transfer = transfer_paths().get(case)
-    pool = pool_paths().get(case, ())
-    # Exercise resets at the start, middle and end of a displayed minute.
-    minute = int(time.time()) // 60 * 60
-    openings = tuple(minute + delay * 60 + seconds if delay else 0 for delay, seconds in zip(pool, (0, 17, 59)))
+    plan = PLANS.get(case)
+    pool = plan.delays if plan else ()
+    followup = plan.followup if plan else ()
+    scheduled = bool(plan and plan.scheduled)
+    observations = {}
+    prediction = simulate(plan) if plan else None
+    if fault := os.getenv("LAB_BRANCH"):
+        assert plan
+        # Compute the prediction before altering the proxy. Only actual route
+        # or client outcomes may earn detection credit in this process.
+        import sys
+
+        from scripts.challenge_equivalence import inventory, mutant
+
+        module, name, index, _ = next(site for site in inventory(branches=True) if site[-1] == fault)
+
+        def hit():
+            request.node.user_properties.append(("branch_reached", "1"))
+            return True
+
+        original = getattr(module, name)
+        replacement = mutant(module, name, index, hit)
+        for path_name, target in tuple(sys.modules.items()):
+            if target is not None and path_name.startswith("app."):
+                for alias, value in tuple(vars(target).items()):
+                    if value is original:
+                        monkeypatch.setattr(target, alias, replacement)
+    started = 0
+    openings = ()
     public_resets = []
-    completes = bool(transfer) or 0 in pool
+    completes = bool(plan and not scheduled)
     attempts = []
-    deliveries = []
+    tool_results = []
+    accepted = {}
     turn_reset = case.startswith("stock-") and os.getenv("LAB_TURN_RESET") == "1"
     delivered = asyncio.Event()
     committed = asyncio.Event()
@@ -230,7 +370,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         _install_proxy_settings(monkeypatch, app_settings=settings, dashboard_settings=dashboard)
 
     accounts = []
-    single = case == "single" or (case.startswith("stock-") and case != "stock-owner" and not transfer)
+    single = case == "single" or (case.startswith("stock-") and case != "stock-owner")
     for i in range(len(pool) or (1 if single else 2)):
         accounts.append(await _import_account(async_client, f"lab{i}", f"lab{i}@example.com"))
 
@@ -274,11 +414,13 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     deadlines = []
     terminal_resets = []
     due = []
+    submissions = []
 
     class WS(_FakeBridgeUpstreamWebSocket):
         account: str
 
         async def send_text(self, text):
+            nonlocal openings, started
             seen.append(self.account)
             if case == "handoff" and len(seen) == 4:
                 prev = json.loads(text)["previous_response_id"]
@@ -294,15 +436,43 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 return
             if case.startswith("stock-"):
                 # T3 can also issue background title or summary requests.
-                last = json.loads(text)["input"][-1]
+                wire = json.loads(text)
+                last = wire["input"][-1]
+                if synthetic:
+                    # Structural evidence only. Never store the synthetic text or turn tokens.
+                    anchor = wire.get("previous_response_id")
+                    prior = accepted.get(anchor, (None, []))[1]
+                    request.node.user_properties.append(
+                        (
+                            "wire_shape",
+                            json.dumps(
+                                {
+                                    "account": list(dict.fromkeys(seen)).index(self.account),
+                                    "anchor": bool(anchor),
+                                    "prefix": labels(prior),
+                                    "input": labels(history(wire["input"], delta=True)),
+                                }
+                            ),
+                        )
+                    )
                 succeed = "Say OK again." not in json.dumps(last)
-                if (transfer or pool) and not succeed:
-                    attempts.append((self.account, json.loads(text)))
-                    succeed = openings[len(attempts) - 1] == 0 if pool else len(attempts) > 1
+                if plan and plan.tool and "Say OK." in json.dumps(last):
+                    accepted["resp_plan"] = (self.account, history(wire["input"]))
+                    await emit_plan(self)
+                    return
+                if last.get("type") == "function_call_output":
+                    tool_results.append(last)
+                if plan and not succeed:
+                    if pool and not attempts:
+                        started = int(time.time())
+                        openings = tuple(started + delay if delay else 0 for delay in pool)
+                        observations["opening"] = min(openings)
+                    attempts.append((self.account, wire))
+                    succeed = openings[len(attempts) - 1] == 0
                 if not succeed:
                     refusals.append(self.account)
                 if "Continue where you left off." in json.dumps(last):
-                    due.append(time.time())
+                    due.append((time.time(), self.account, wire))
             else:
                 succeed = (
                     case == "disconnect" or len(seen) == 1 or (case in ("handoff", "spare") and seen[-1] != seen[0])
@@ -314,6 +484,16 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                 assert frame_text is not None
                 done = json.loads(frame_text)
                 item = done["response"]["output"][0]
+                if plan:
+                    prefix = []
+                    anchor = wire.get("previous_response_id")
+                    if anchor:
+                        owner, prefix = accepted[anchor]
+                        assert owner == self.account, "replacement inherited the old owner's response"
+                    if last.get("type") == "function_call_output":
+                        prefix = [*prefix, ("function_call", "call_plan", "update_plan", PLAN_ARGS, None)]
+                    retained = [*prefix, *history(wire["input"], delta=bool(anchor)), ("assistant", "OK")]
+                    accepted[done["response"]["id"]] = (self.account, retained)
                 item.update(id="msg_" + done["response"]["id"], phase="final_answer", status="completed")
                 item.update(metadata={}, internal_chat_message_metadata_passthrough={"turn_id": "test"})
                 item["content"][0].update(annotations=[], logprobs=[])
@@ -369,7 +549,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
                     "delta": "partial",
                 }
                 await self._messages.put(_FakeUpstreamMessage("text", text=json.dumps(frame)))
-            reset = int(time.time()) + (20 if case.startswith("stock-schedule") else 3600)
+            reset = int(time.time()) + 3600
             if pool:
                 reset = openings[len(attempts) - 1]
             if case.startswith("stock-"):
@@ -410,6 +590,28 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
     monkeypatch.setattr(proxy, "connect_responses_websocket", connect)
     loop = asyncio.get_running_loop()
 
+    def replay_prefix(requests):
+        turn_states = {}
+        for index, (body, prior_headers, prior, original_token) in enumerate(requests):
+            headers = {**prior_headers, "Authorization": "Bearer " + key["key"]}
+            for name in prior_headers:
+                if name.lower() == "x-codex-turn-state":
+                    headers[name] = turn_states[prior_headers[name]]
+            response = asyncio.run_coroutine_threadsafe(
+                client.post(NATIVE, content=body, headers=headers),
+                loop,
+            ).result(34)
+            if response.status_code != 200:
+                raise AssertionError(
+                    ("prefix replay failed", index, response.status_code, response.json()["error"]["code"])
+                )
+            if original_token:
+                turn_states[original_token] = response.headers["x-codex-turn-state"]
+            assert accepted == prior, "prefix replay diverged"
+            assert asyncio.run_coroutine_threadsafe(
+                get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=5), loop
+            ).result(8)
+
     class Relay(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args) -> None:
             pass
@@ -430,9 +632,29 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
             if not self.path.split("?")[0].endswith("/responses"):
                 return self.send_error(404)
-            if transfer and b"Say OK again." in body:
-                deliveries.append(json.loads(body)["input"][-1])
-                if transfer[0] and len(deliveries) == 1:
+            if client_batch and client_batch.marker.encode() not in body:
+                client_batch.failed = True
+                return self.send_error(409)
+            if "update" in followup and b"Say OK again." in body:
+                # Only the environment update is synthetic. Codex builds the
+                # history and T3 decides when and how to resume the request.
+                data = json.loads(body)
+                before = "Say OK again." if followup[0] == "update" else "Continue where you left off."
+                for i, item in enumerate(data["input"]):
+                    if before in json.dumps(item):
+                        data["input"].insert(
+                            i,
+                            {
+                                "type": "message",
+                                "role": "developer",
+                                "content": [{"type": "input_text", "text": "Retain context."}],
+                            },
+                        )
+                        body = json.dumps(data).encode()
+                        break
+            if followup and b"Say OK again." in body:
+                submissions.append(json.loads(body)["input"])
+                if plan and plan.drop and len(submissions) == 1:
                     self.close_connection = True
                     return
             if case == "disconnect" and posts == [200]:
@@ -456,6 +678,9 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             }
             headers["Authorization"] = "Bearer " + key["key"]
             r = asyncio.run_coroutine_threadsafe(client.post(NATIVE, content=body, headers=headers), loop).result(34)
+            if client_batch and plan and plan.restart == "before" and b"Say OK again." not in body:
+                saved = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+                client_batch.requests.append((body, saved, accepted.copy(), r.headers.get("x-codex-turn-state")))
             if pool and b"Say OK again." in body and r.status_code == 429:
                 public_resets.append(r.json()["error"].get("resets_at"))
             if path and b"Say OK again." in body:
@@ -500,30 +725,118 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         await app_instance(scope, incoming, outgoing)
 
     async with _client_reporting_committed_stream_failures(observe) as client:
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay) as srv:
-            th = threading.Thread(target=srv.serve_forever, daemon=True)
-            th.start()
-            try:
-                if case.startswith("stock-"):
-                    from tests.integration.stock_t3 import stock_t3
+        if synthetic:
+            from tests.integration.synthetic_client import exercise
 
-                    failure, observed_ms = await asyncio.to_thread(
-                        stock_t3,
-                        srv,
-                        tmp_path,
-                        case,
-                        restart=transfer[1] if transfer else bool(path and path.restart),
-                        turn_reset=turn_reset,
-                        completes=completes,
-                    )
-                else:
-                    err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
-            finally:
-                await asyncio.to_thread(srv.shutdown)
-                th.join()
-                print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
+            assert plan
+            route = NATIVE if driver == "native" else "/v1/responses"
+            await exercise(client, route, key["key"], plan, submissions, public_resets, observations, monkeypatch)
+        else:
+            listener = (
+                nullcontext(client_batch.listener)
+                if client_batch
+                else http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+            )
+            with listener as srv:
+                srv.RequestHandlerClass = Relay
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                try:
+                    if case.startswith("stock-"):
+                        from tests.integration.stock_t3 import stock_t3
+
+                        failure, observed_ms = await asyncio.to_thread(
+                            stock_t3,
+                            srv,
+                            tmp_path,
+                            plan=plan,
+                            observations=observations,
+                            restart=bool(path and path.restart),
+                            turn_reset=turn_reset,
+                            snapshot=client_snapshot,
+                            batch=client_batch,
+                            replay=replay_prefix,
+                        )
+                    else:
+                        err, snapshots = await asyncio.to_thread(run, srv, tmp_path, case)
+                except BaseException:
+                    if client_batch:
+                        client_batch.failed = True
+                        client_batch.close()
+                    raise
+                finally:
+                    await asyncio.to_thread(srv.shutdown)
+                    th.join()
+                    srv.RequestHandlerClass = http.server.BaseHTTPRequestHandler
+                    print(case, posts, seen, "reset headers", [bool(h) for h in reset_headers], flush=True)
+    if plan:
+        assert prediction is not None
+        turns = [history(items) for items in submissions]
+        if plan.drop:
+            assert turns.pop(0) == turns[0], "retry changed client history"
+        assert len(turns) == 1 + int(scheduled)
+        assert turns[-1][: len(turns[0])] == turns[0], "client lost the refused request"
+        if scheduled:
+            assert len(due) == 1, "incorrect T3 resume dispatch"
+            _, recipient, wire = due[0]
+        else:
+            recipient, wire = attempts[-1]
+        owners = list(dict.fromkeys(account for account, _ in attempts))
+        if wire.get("previous_response_id"):
+            owner, prior = accepted[wire["previous_response_id"]]
+            assert recipient == owner, "replacement inherited the old owner's response"
+            delivered_history = [*prior, *history(wire["input"], delta=True)]
+        else:
+            delivered_history = history(wire["input"])
+        observed = Outcome(
+            observations["runs"],
+            labels(delivered_history),
+            observations["actions"],
+            tuple(owners.index(account) for account, _ in attempts),
+            public_resets[0] - started if len(public_resets) == 1 and public_resets[0] else None,
+            owners.index(recipient) if recipient in owners else None,
+            len(submissions),
+        )
+        evidence = compare(plan, prediction, observed)
+        evidence["driver"] = driver
+        if "unexpected" in observed.history:
+            # Describe only the structure of an unmatched item, never its contents.
+            evidence["unexpected_items"] = [
+                {
+                    "position": i,
+                    "role": entry[0]
+                    if entry[0] in {"user", "developer", "assistant", "system", "function_call", "function_call_output"}
+                    else "other",
+                    "parts": len(entry) - 1,
+                }
+                for i, entry in enumerate(delivered_history)
+                if observed.history[i] == "unexpected"
+            ]
+        if synthetic:
+            evidence["route"] = evidence.pop("packaged")
+            if scheduled:
+                assert due[0][0] >= public_resets[0], "premature synthetic continuation"
+        elif scheduled:
+            from datetime import datetime
+
+            client_reset = failure.get("resetAt")
+            evidence["clock"] = {
+                "display_delay": datetime.fromisoformat(client_reset).timestamp() - started if client_reset else None,
+                "dispatch_delay": round(due[0][0] - started, 3),
+                "base_second": started % 60,
+            }
+            evidence["clock"]["requested_delay"] = round(observations["requested"] - started, 3)
+        if client_batch:
+            assert not client_batch.failed, "cross-thread client input"
+            evidence["reuse"] = observations["reuse"]
+        if client_snapshot or "acceleration" in observations:
+            evidence["acceleration"] = observations["acceleration"]
+        request.node.user_properties.append(("paired", json.dumps(evidence)))
+        assert not evidence["violations"], evidence
+        assert delivered_history == turns[-1], "proxy changed client history"
+        assert len(tool_results) == int(plan.tool) and all(t["output"] == "Plan updated" for t in tool_results)
     if case.startswith("stock-"):
-        if not completes:
+        if not completes and not synthetic:
             from datetime import datetime
 
             assert deadlines, "missing provider deadline"
@@ -548,8 +861,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
             actual = datetime.fromisoformat(reset_at).timestamp()
             # Codex can send only text. T3 schedules the first minute past the printed one.
             assert actual in (expected, (expected // 60 + 1) * 60), "T3 selected the wrong reset"
-            if case.startswith("stock-schedule"):
-                assert len(due) == 1 and due[0] >= actual, "incorrect T3 resume dispatch"
+            if scheduled:
+                assert len(due) == 1 and due[0][0] >= actual, "incorrect T3 resume dispatch"
         request.node.user_properties.append(("client_outcome", "passed"))
 
     assert await get_proxy_service_for_app(app_instance).drain_persistence_tasks(timeout_seconds=10)
@@ -557,17 +870,8 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         assert len(attempts) == len({account for account, _ in attempts}) == len(pool)
         assert deadlines == [opening for opening in openings if opening]
     if completes:
-        if transfer:
-            assert len(deliveries) == 1 + int(transfer[0]) and deliveries[0] == deliveries[-1]
-            assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
         assert refusals == [account for account, _ in attempts[:-1]]
-        replacement = attempts[-1][1]
-        assert not replacement.get("previous_response_id")
-        messages = [m for m in replacement["input"] if m.get("role") in ("user", "assistant")]
-        assert [m["role"] for m in messages[-3:]] == ["user", "assistant", "user"]
-        assert [part["text"] for part in messages[-2]["content"]] == ["OK"]
-        assert "Say OK." in json.dumps(messages[-3]) and "Say OK again." in json.dumps(messages[-1])
-        assert not reads and not failure
+        assert not reads and (synthetic or not failure)
         return
     if case.startswith("stock-"):
         if case == "stock-owner":
@@ -590,7 +894,7 @@ async def test_current_client(async_client, app_instance, monkeypatch, tmp_path,
         if terminal_resets:
             assert terminal_resets[0][2] == expected, "terminal stream lost the measured reset"
         if pool:
-            assert public_resets == [expected], "proxy selected the wrong pool reset"
+            assert public_resets == [min(openings)], "proxy selected the wrong pool reset"
         return
     if case == "handoff":
         assert posts == [200] * 3 and not err

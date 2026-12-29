@@ -29,7 +29,61 @@ uv run --frozen python -m scripts.verify_continuity --stock-only --out /tmp/stoc
 uv run --frozen python -m scripts.verify_continuity --stock-only --turn-reset --out /tmp/launcher-report
 ```
 
-Use `--pool-only` to repeat the two transfers and three exhaustion orders. Use `--stock-only` for the broader client suite including late refusals, disconnects, scheduled recovery and restarts. The last command runs the packaged T3 server with the [optional reset launcher](continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) on its private PATH. Its report labels the run and prefixes the checks with `launcher:`. Only the T3 cases use the adapter. The full gate always runs the stock client.
+Use `--pool-only` to repeat two transfers and nine scheduled recoveries. These use real clock time. Use `--stock-only` for the broader client suite including late refusals, disconnects, scheduled recovery and restarts. The last command runs the packaged T3 server with the [optional reset launcher](continuity-lab.md#optional-t3-reset-lookup-without-the-startup-wait) on its private PATH. Its report labels the run and prefixes the checks with `launcher:`. Only the T3 cases use the adapter. The full gate always runs the stock client.
+
+## Compare a generated conversation with stock T3
+
+Choose a starting seed before reviewing results. This command needs only the absolute `LAB_CODEX` and `LAB_SERVER` paths. Use a new output directory.
+
+```sh
+uv run --frozen python -m scripts.verify_continuity --paired 3 --first 12 --out /tmp/paired-12
+```
+
+The full run includes the pair at `--first` and a second pair so every run exercises immediate transfer and timed recovery. The second pool size is drawn from the [recorded pool sizes](evidence/continuity-shapes-2026-12-21.json) within the supported range of two to four members. The driver takes the first matching schedule in the campaign before seeing its outcome. Use `--paired N` for N consecutive seeds without the other gates. To reproduce one schedule, set `--paired 1` and its seed.
+
+Each seed launches the packaged server and Codex twice in separate homes. The synthetic provider gives the control a single account with the earliest usable opening of the pool. Both clients use the real proxy. A control failure blocks a pass and leaves attribution to pooling inconclusive.
+
+The [generator](../scripts/virtual_lifecycle.py) varies the number of earlier turns, a local plan update, a dropped connection before dispatch, restart before sending or while waiting, an optional developer update and the order of quota openings. Members are numbered by first dispatch so equally eligible choices can differ. A replacement must retain the exact synthetic conversation. An original owner can use its own response anchor. The loopback provider resolves that anchor against the history it actually accepted.
+
+The [fast driver](../scripts/paired_continuity.py) calls production selection, failover and relocation in virtual time. It assumes a restart restores the saved messages and a dropped connection gets retried. The packaged client has to demonstrate both. T3's stored answer and action count, the client submissions, receiving account and tool receipt are checked independently. Exact wire seconds matter even when Codex only exposes a minute to T3.
+
+- `simulation.json` covers 10,000 seeded schedules and their combined-account controls. The distinct shape count keeps the actions, pool width and first usable member while ignoring exact delays. Replay a failing seed with the command above.
+- `paired.json` compares the predicted, observed and required outcomes per packaged execution. Check both `disagreement` and `violations`. Two implementations can agree on a wrong outcome. A missing observation cannot pass.
+- `summary.json` keeps the individual gates. Only the complete command exit status includes all required checks.
+
+The clocks run in real time for packaged recovery. The simulated upstream refuses before accepting work. This comparison covers portable text and a local plan tool. Midstream interruption, ownership constraints, concurrent writes, arbitrary external side effects and live provider drift still need the separate checks below. The seed distribution is synthetic. The historical length and timing campaign is separate.
+
+### Calibration on December 28
+
+On the working tree based on `6c1832c83`, seeds 3, 12, 13 and 14 passed on the pool and on the one-account control with Codex 0.180.0 and T3 0.1.19-nightly.20261228.6924. The 10,000 schedules beginning at 12 covered 1,092 distinct shapes with no fast-driver violation. The two packaged timed recoveries tested a different account reopening first. The displayed delay depends on the second of the minute when each run starts. Seed 12 reported 23 seconds at the wire in both executions. T3 rounded to the next minute, so one run displayed 72 seconds and the other 32.
+
+Replacing only `_codex_followup_context` with its preceding version reproduced repeated HTTP 502s on the pool for seed 12. T3 completed the single-account control, but the receiving history contained a duplicated answer. The fast driver originally missed that duplication. It now accounts for a durable input anchor without cached output signatures after a quota refusal. The revised prediction matched the captured failure and the current code passed a fresh paired run. This is calibration on a known failure.
+
+The paired and full decision checks used the same 195 operator substitutions with seed 388611. Both detected 56, the broader decision checks alone detected 71 and neither received credit for 68. These counts include unreachable sites and exceptions among the uncredited results. The experiment concerns the fast checks only. Keep the separate coverage of credentials, account policy and nonportable requests. The shared comparison replaces repetitive per-scenario assertions for transferable history.
+
+## One local overnight run
+
+The [local runner](../scripts/overnight_continuity.py) needs the two absolute binary paths used by the paired command, the Python development environment and a C++20 compiler. Use a trusted checkout that stays unchanged for the run. Choose a fresh seed before looking at outcomes. Give each run a new private output directory and an executable temporary filesystem. The command below starts one foreground run. It installs no timer.
+
+```sh
+umask 077
+seed=$(uv run --frozen python -c 'import secrets; print(secrets.randbits(31))')
+uv run --frozen python -m scripts.overnight_continuity --first "$seed" --minutes 300 \
+  --out "$HOME/.local/state/codex-lb-verification/run-$seed"
+```
+
+The initial 10,000 schedules supply candidate conversations and replayable decision environments. A small batch also exercises the native and v1 routes with a synthetic client. The [budget and coverage rules](#testing-environmental-changes-and-client-reuse) prioritize new interactions while retaining disagreement, historical and blind slots. Features include pool width, immediate or timed recovery, first usable account, follow-up order, connection loss, restart timing, local plan use and earlier turn count.
+
+The first client comparison runs alone. Later comparisons share Python startup and collection in batches of up to four pairs. Choose `--batch-size` from 1 to 8. Each pair runs adjacent cases and alternates which role goes first. The default uses fresh T3 and Codex processes, independent proxy databases and the real clock. Accelerator options are described below.
+
+Read `progress.json` for the current stage and the outcomes so far. The `active_seeds` list records the whole pending batch. Results are scored after pytest returns. An interrupted batch can lose up to one batch of observations. Each coverage field gives the attempted count followed by the available count in the generated batch. An attempted interaction can still have a failed or incomplete result. Use the reported seed with `--paired 1` to reproduce a comparison. Detailed observations are in `pair-SEED.json`. A pass requires a successful process exit and a finished report with every check passed. A stale running report after a crash is incomplete.
+
+- `challenge.json` uses equal budgets of 32 conversations each, comparing consecutive seeds with the prioritized list on the same deliberate code changes. Only the fast driver is mutated. The stage checks that the comparison ran with clean baselines and detected faults in both samples. It does not require either sample to win. Inspect the site labels and survivors separately.
+- `branch-trial.json` records the sampled branch challenge against the generated environments. The default sample is 16. A completed trial can have survivors.
+- `workload.json` records the paced 460 million turns with injected member changes and the much smaller sample of histories checked against Python. The native and v1 route tests consume selected lengths and pool sizes in `shapes.json`. They use fresh synthetic requests and controls.
+- `decisions.json` covers 512 sequences of 1,024 uncached decisions plus the stream and history matrices. The remaining budget goes to serial packaged comparisons.
+
+The time budget controls admission of further comparisons. The runner requires 11 minutes remaining to admit a pair and 22 for a blind pair with a second accelerated execution. It allows an in-flight test to finish. Use a supervisor that owns the whole process group hierarchy for a hard wall-clock limit. A supervisor timeout cannot count as a pass. This local campaign supplements the full verification gate. It does not contact live accounts or replace provider, ownership or concurrency checks.
 
 ## Fast decision and stream checks
 
@@ -49,7 +103,7 @@ These counts measure calls to production code. They cannot be converted to years
 - **Public route.** The [generator](../scripts/virtual_routes.py) chooses a history, stale anchors, failure position, spare credential, account reset order, old or fresh conversation and repeated text or image inputs. The 120-cell matrix covers five terminal faults, six credentials, two conversation scopes and two first retry inputs. A case reaches a cell even if a later assertion fails. The report retains incomplete traces and missing cells. The test makes real ASGI requests, writes a synthetic usage refresh, checks observed dispatches against the model, reconstructs anchored histories from an account-specific ledger, and advances past the first reset. Only message and web-search item IDs may differ. Distinct reply receipts expose duplicates. This exercise targets the native HTTP route with bridge and direct upstream paths. It samples histories and thread interleavings. Keep the [other transport and ownership tests](continuity-lab.md).
 - **Owner admission.** A second matrix crosses unchanged and rewritten histories, warm and closed sockets, two owner reset orders, four peer states and thread versus established turn identity. For all 64 owner-loss combinations the independent pool model predicts the deadline. Eight healthy-owner controls check exact cache reuse and input trimming. The bridge must also avoid dispatch after exhaustion or loss of evidence, and preserve the entire history on a safe move. Subscription errors use the structured HTTP 429 body. A window header alone does not authorize a resume.
 - **Challenges.** Use the same driver before and after each isolated mutation. A failed baseline, changed mutation site or broken build cannot count as detection. Historical versions are known-broken controls. They were selected with hindsight and do not estimate the probability of detecting a future bug.
-- **Clients.** The stock tests use real Codex, a temporary T3 database and a buffered loopback relay. They check a refusal before acceptance, a refusal after visible text and a timed continuation. The `stock-owner` case rewrites the earlier synthetic prompt at the relay while refreshing both accounts as exhausted. It requires one HTTP 429, no upstream retry of that prompt and a deadline in T3. The scheduling case enables automatic resume only inside its disposable home. The [mobile check](../scripts/check_t3_recovery.ts) feeds the persisted failure to the T3 card with stubbed native views and command dispatch. It does not test a phone or its network. A missing reset fails even when optional launcher tests pass.
+- **Clients.** The stock tests use real Codex, a temporary T3 database and a buffered loopback relay. They check a refusal before acceptance, a refusal after visible text and a timed continuation. The `stock-owner` case rewrites the earlier synthetic prompt at the relay while refreshing both accounts as exhausted. It requires one HTTP 429, no upstream retry of that prompt and a deadline in T3. Scheduling cases enable automatic resume only inside disposable homes. The [mobile check](../scripts/check_t3_recovery.ts) feeds the persisted failure to the T3 card with stubbed native views and command dispatch. It does not test a phone or its network. A missing reset fails even when optional launcher tests pass.
 - **Provider drift.** Refresh the evidence before a release when older than seven days or after changing the client or model. Only the following explicit command sends synthetic prompts. Use the three disposable Free credential pairs described in the [lab guide](continuity-lab.md). Model discovery runs before inference. Rotate `--source` between 0, 1 and 2. The report stores codes and scores only. Missing controls, authorization errors, quota, stale reports and provider failures cannot certify a match. Recheck a mismatch before attributing it to provider drift.
 
 ```sh
@@ -268,6 +322,8 @@ uv run --frozen python -m scripts.challenge_equivalence --freeze "$digest" --see
 
 The base suite covers basic selection, history and failover. The expanded suite adds expiry, policy, batch and context variation. The default full suite also crosses transient backoff with ownership, missing prefix evidence with history shape, and developer content with proof boundaries. It checks foreground and spare-capacity traffic separately and exercises recovery probes across supported routing strategies. Use `--suite base` or `--suite expanded` to narrow the checks. The scope excludes large parts of the proxy, client and storage layer.
 
+To measure overlap, repeat the same draw with `--suite paired` and a new report path. Match the site labels between reports. This runs the fast driver for seeds 0 through 127 with their single-account controls. It records the first failing schedule for each detected change. Run that seed through the packaged clients separately to establish a visible consequence.
+
 To repeat the post-extraction run, use the following command after freezing the inventory above. Check the digest against the measurements. The same seed and population size can select different operators after a refactor.
 
 ```sh
@@ -282,7 +338,7 @@ The [measurements](evidence/logical-account-2026-12-28.json) separate the histor
 
 The original draw of 128 exposed an instrumentation bug. Replacing a module attribute missed a direct import. The corrected run replaced both references and was repeated with the same draw. The other 65 operators stayed out of the first round of development. A subsequent diagnostic sweep changed peer health, owner restrictions, arrival time relative to backoff expiry and the structure of the prefix and developer context. It found 20 more substitutions that changed the decision on at least one input. The full suite detected these after the expansion. That last comparison is retrospective.
 
-The stock late-refusal control uses one usable account. The stream carried the deadline, but the packaged client did not expose the resume action. The single-account control reproduces that failure. The paused Free accounts had expired before the provider preflight. Archived December 20 observations remain historical evidence only.
+The stock late-refusal control uses one usable account. The stream carried the deadline, but the packaged client did not expose the resume action. The single-account control reproduces that failure. The paused Free accounts had expired before that provider preflight. The December 28 controls below use newly available accounts.
 
 ### Selector follow-up
 
@@ -303,3 +359,64 @@ Do not equate elapsed simulated time with equivalent production exposure. Timing
 A quota refusal can leave multiple unanswered messages in the next full resend. A retry can also include fresh developer instructions. With a verified prefix, an empty tool manifest and a retained final answer, the proxy preserves the whole group in order. It still requires a user message at the end and checks ownership before dispatch. See the [native replay contract](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-successive-unanswered-native-inputs).
 
 The checker enumerates ordered user and developer sequences up to five items, with final answers, commentary and missing evidence. It detected the old rejection without relying on an incident's item counts. The December 28 follow-up inventory has 195 substitutions after the boundary change. The earlier 193-site comparison remains tied to its recorded candidate.
+
+The conversation graph now distinguishes a manual or scheduled continuation after refusal from a fresh request. A single refused request can be followed by another user input, with one optional developer update before either input. The graph crosses this order with history type, ownership, capacity, transport, inline images and model switches. This finite bound excludes arbitrarily many retries. The separate sampled workload generates longer ordered sequences that fit the measured suffix, with distinct text for each position. Counts and lengths come from the profile. The roles, their placement and their frequency are synthetic.
+
+The same short orders drive the packaged pool tests. For each order, let each of the three accounts reopen first. T3 sends the continuation in its own time. Codex builds the history. A test relay supplies the optional developer message. Compare the messages before and after refusal and check the recipient against the earliest opening. An old response ID is allowed only on the original account. Check the message contents on the wire as well as the final T3 answer. The fake provider can reply OK even to a truncated request. The timed cases use a rolling initial deadline so their minute offsets depend on the clock.
+
+On December 28 the graph covered 156,800 states and 2,099,840 transitions. The paced campaign with seed 388611, one million turns and 4,096 regular samples checked 4,145 synthetic histories against production relocation, including 950 continuations. Of these, 102 contained updates. The sample found no violation on `6c1832c83`. Substituting only the preceding version of `_codex_followup_context` produced a refusal at turn 19,531. The reproducer reduced from 375 prefix items to one. The four new items were a completed answer, developer update, unanswered user request and continuation. The seed was already used in this guide. This measures detection of a known defect.
+
+All nine scheduled combinations passed with Codex 0.180.0 and T3 0.1.19-nightly.20261228.6924 against the loopback provider. Each produced one scheduled dispatch, one new completed answer and the expected ordered messages. During development one concurrent run delivered the quota failure inside an HTTP 200 stream and T3 lacked the deadline. Serial success does not rule out that timing failure. These checks did not exercise a phone or a live quota reset.
+
+### Free controls on December 28
+
+The [synthetic results](evidence/resume-controls-2026-12-28.json) cover two disjoint pairs of Free accounts listing gpt-6-luna. The probe sent complete synthetic histories directly to the provider. It used no user conversations, real tools or forced quota exhaustion. The [probe](../scripts/probe_portable_history.py) supports `resume` alongside `relay` and `compaction`. Run the cases separately with the existing disposable credential setup. The named-value and separator trials here used independent prompts. Two interrupted batches were retried and excluded from the scores.
+
+Both recipients recalled the tool receipt, chained receipt and compacted value. Both providers rejected orphan results and damaged compactions. One same-account compaction trial failed exact recall. In exploratory prompts even same-account answers sometimes missed requested values. With named values, both pairs omitted the middle developer value on both the same and replacement accounts while retaining both user values. On the replacement, presenting that middle value as user input recovered all three. That role change is a test control only. Changing a developer instruction into a user message changes its authority.
+
+A separate developer instruction changed the answer separator in all four trials. Both controls without the instruction used the default. Preserve the instruction even when the model does not quote its contents. These samples test whether transfer can work. They cannot measure a production failure rate.
+
+### Calibrating packaged client acceleration
+
+Use the [packaged comparison contract](../openspec/specs/responses-api-compat/spec.md#scenario-compare-accelerated-packaged-clients-with-reference-execution) before opting into acceleration. On Linux, set `LAB_SERVER` and `LAB_CODEX` to absolute paths to the packaged binaries and use an absolute path to a trusted multithreaded libfaketime build. The verifier loads the library into its disposable test process and passes it to its isolated client processes. The host clock and the normal verifier are unaffected.
+
+```sh
+uv run python -m scripts.calibrate_clients --out /tmp/lb-calibration-new \
+  --faketime /usr/lib/faketime/libfaketimeMT.so.1 1571867013 1571865892
+```
+
+Use a new output directory. The command runs each schedule with a single account and a pool, first using fresh homes and ordinary time, then with acceleration. A successful comparison requires the same ordered history, attempt order, recipient, tool count, turn statuses, submissions and provider reset. The client can report an exact instant or the first minute boundary after it. Both executions must use the same rule. The T3 continuation must name the failed run, be requested at or after the displayed deadline and reach the provider in order. The provider is a loopback fixture. Results cover these seeds and builds only.
+
+With only `--faketime`, the snapshot is a SQLite backup after registering the project, before creating any thread. Each restore starts fresh T3 and Codex processes, recreates the working directory at the registered path and configures a new loopback endpoint. No conversation, tool result or provider session is reused. The verifier waits for both the provider opening and T3’s recorded recovery plan. It skips only the remaining rounding delay, leaving at least five seconds before the displayed deadline. If there is no such gap, the case runs without a clock step. Calibration requires at least one actual step across the batch. T3 still initiates the retry. Watchdogs use real monotonic time. Statically linked Codex can retain real time, and an idle interval skipped this way cannot expose every heartbeat, expiry or concurrency race.
+
+Pass the same `--faketime` option to `scripts.overnight_continuity` for a separately labeled accelerated campaign. Keep a real-time sample for calibration, particularly after changing client versions. An accelerated campaign alone cannot establish equivalence. Unfinished checks do not count as successful comparisons.
+
+On December 29, [three schedules](evidence/client-calibration-2026-12-29.json) matched on Codex 0.180.0 and T3 0.1.19-nightly.20261228.6939 with libfaketimeMT 0.9.14. They covered a restart while waiting with a dropped connection and tool call (1571867013), scheduled recovery with a developer update (235) and immediate failover with a tool call (1571865892). The six accelerated executions included four restores. They took 294 seconds in total against 438 seconds for the six reference executions. Clock steps accounted for 45 seconds of skipped waiting. The order of execution, minute phases and machine load varied. These data do not isolate the speedup from restoring the project.
+
+Earlier, stepping immediately after observing the failure introduced an extra T3 runtime instruction in four out of four restarted conversations. Waiting for the recovery plan alone still produced a mismatch in one of two. The final rule also waits for the provider opening. It passed this sample. Keep the strict history check and repeat the calibration with different timings. The underlying cause of T3 repeating its instructions is unconfirmed.
+
+### Testing environmental changes and client reuse
+
+The [verification contract](../openspec/specs/responses-api-compat/spec.md#scenario-generated-environmental-changes) requires separate evidence for decisions, routes and actual clients. For the common conversation schedule, one oracle expects the ordered inputs, answers, tool effects, attempts, earliest reopening, recipient and submission count. Each implementation must match that expectation. Agreement between two implementations alone cannot pass. Only the packaged run observes T3’s displayed recovery time, failed-run link and actual automatic dispatch.
+
+The [local runner](#one-local-overnight-run) distinguishes planned seeds, active work, attempted interactions and completed comparisons. In each 20 planned pairs, ten slots seek coverage, four revisit disagreements, three sample historical pool widths and three use independent cold seeds. These are slots, so actual time shares vary. Pass `--history /path/to/progress.json` to replay a previous campaign's failed and successful seeds. Recorded pool widths do not reconstruct private conversations. Empty queues fall back to coverage with an explicit label. The planner maximizes pair and triple coverage first, then new four-way combinations per estimated second. Estimates use the previous overnight median by restart and recovery mode. Blind seeds do not influence ranking. Control and pool order alternates.
+
+The [environment generator](../scripts/continuity_world.py) creates enabled conversation transitions and independent changes to credentials, quota windows, probes, backoff, ownership, transport and provider state. Reproduce a decision witness by passing its seed, a count of one and an output path to `python -m scripts.continuity_world` in a disposable environment. The same seed supplies the portable conversation to the [route and client driver](../tests/integration/test_continuity_client.py). The policy probes, interleaved event paths and portable conversation are distinct evaluations. Only the portable subset runs across all layers. In the route driver disconnects before dispatch, serialization on restart and client scheduling are simulated. ASGI, bridge routing, history projection and database persistence use the real application. Input-only diagnostics record roles, positions and synthetic event labels. Unknown history items still fail.
+
+In the compiled workload, `--paced --churn` gives each arrival a one-in-eight chance of replacing one member's state, even during a pending request. This is a synthetic stress rate. Keep the ordinary paced run as a baseline. The table checks selection against an independent eligibility calculation. It cannot establish that every history or race was exercised in the proxy. For the December 29 run the 460 million arrivals included 198 million stops. Most of these describe unavailable synthetic pools. This is unsuitable for estimating a user's failure rate.
+
+### Calibration and fault challenges
+
+```sh
+uv run python -m scripts.calibrate_clients --out /tmp/reuse-new --reuse \
+  --faketime /absolute/path/to/libfaketimeMT.so.1 16 1571865892 235
+uv run python -m scripts.challenge_clients --out /tmp/fault-new --seed 1571865892 \
+  --driver native --driver v1 --driver packaged \
+  app.modules.proxy.replay_relocation.decide_relocation:115:4:branch
+```
+
+With `--reuse`, one disposable T3 server can host successive fresh threads. Each uses an isolated proxy fixture and a unique synthetic prompt marker. Cases already requiring a restart before the follow-up can branch from a stopped, completed conversation with the same tool and warmup prefix. The harness backs up the T3 database and copies only the synthetic rollout, thread index and environment identifier. It rebuilds proxy state from synthetic requests with a fresh key and remaps the new turn tokens. It checks the owner, accepted response IDs and exact synthetic prefix at every step. T3 must resume the native session, retain the completed tool action and produce the correct transcript. No active process is checkpointed. A waiting restart still starts a fresh case. The clock option remains independent. A blind accelerated comparison also needs a successful cold execution.
+
+The night job samples branch inversions at the decision layer. The separate client challenge accepts branch labels from that inventory. It establishes a clean pair before applying each fault in an isolated process. A change to a prediction cannot earn credit for a client detection. Check the recorded reach marker and the actual output or error. Unreached branches, incomplete controls and unexplained crashes cannot count as successful detections. Labels depend on the source revision. Regenerate them after line changes.
+
+See the [December 29 measurements](evidence/verification-world-2026-12-29.json). All 71 previously missed substitutions were detected at the decision layer. This comparison reuses known defects. Independent branch inversions still have survivors. Keep the focused regressions. Reuse and wall-clock acceleration remain opt-in. Samples are too small and machine load too variable to infer a stable throughput multiplier. The scheduled developer-update cases on the generic Responses route remain discrepancies. Keep them visible even when native Codex succeeds.

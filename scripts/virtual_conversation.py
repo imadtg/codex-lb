@@ -8,8 +8,17 @@ from dataclasses import dataclass, replace
 
 from scripts.virtual_account import Member, Pool, Trace, advance, predict
 
+# These are ordered inputs, not message contents. The client owns the continuation.
+RESUMES = {
+    "resume": ("request", "continue"),
+    "resume_updated": ("update", "request", "continue"),
+    "resume_interleaved": ("request", "update", "continue"),
+}
+
 # Each value represents the minimum material needed by the *next* request.
 HISTORY = ("text", "reasoning", "compact", "search", "lite", "pending", "settled", "delta", "missing")
+# Only a full history ending in an answer has this unanswered tail.
+ANSWERED = ("text", "reasoning", "compact", "search", "lite")
 BINDING = ("portable", "file", "turn", "session", "single")
 TRANSPORT = ("http_bridge", "websocket", "http_stream")
 WINDOW = ("ready", "short", "long", "paused")
@@ -26,6 +35,7 @@ class Conversation:
     phase: str = "ready"
     image: bool = False
     switched: bool = False
+    followup: str = ""
 
     @property
     def transferable(self) -> bool:
@@ -39,6 +49,8 @@ class Conversation:
             return (*POOL_EVENTS, "accept", "quota", "stale", "disconnect", "unfenced", "reject")
         if self.phase in ("accepted", "visible"):
             return (*POOL_EVENTS, "quota", "disconnect", "finish", "tool_call", "show")
+        if self.phase == "waiting":
+            return (*POOL_EVENTS, "new_request", *RESUMES)
         if self.phase == "stopped":
             return (*POOL_EVENTS, "new_request")
         if self.phase == "lost":
@@ -59,14 +71,17 @@ class Conversation:
         if event in BINDING:
             return replace(self, binding=event)
         if event in HISTORY:
-            return replace(self, history=event)
+            return replace(self, history=event, followup="")
+        if self.phase == "waiting":
+            # Either a manual message or the scheduler can extend this turn.
+            return replace(self, phase="ready", followup="resume" if event == "new_request" else event)
         if event in ("send", "reconnect"):
             eligible = predict(self.pool).allowed
             if event == "send" and self.owner in eligible:
                 return replace(self, phase="sent")
             if self.may_move and 1 - self.owner in eligible:
                 return replace(self, owner=1 - self.owner, phase="sent")
-            return replace(self, phase="stopped")
+            return self.stop()
         if event == "quota":
             pool = (
                 self.pool if self.pool[self.owner].credential == "paused" else advance(self.pool, f"{self.owner}/short")
@@ -75,7 +90,9 @@ class Conversation:
         if event == "disconnect":
             return replace(self, phase="lost" if self.phase == "sent" else "stopped")
         if event in ("tool_call", "finish"):
-            return replace(self, phase="ready", history="pending" if event == "tool_call" else "text")
+            return replace(self, phase="ready", history="pending" if event == "tool_call" else "text", followup="")
+        if event == "stop":
+            return self.stop()
         phase = {
             "new_request": "ready",
             "accept": "accepted",
@@ -84,9 +101,15 @@ class Conversation:
             "timeout": "expired",
             "unfenced": "uncertain",
             "stale": "stale",
-            "stop": "stopped",
         }[event]
         return replace(self, phase=phase)
+
+    def stop(self) -> Conversation:
+        # Only pre-acceptance refusal creates a new unanswered request.
+        # Bound this graph to one such request before the next reply.
+        if self.phase == "refused" and self.history in ANSWERED and not self.followup:
+            return replace(self, phase="waiting")
+        return replace(self, phase="stopped")
 
     @property
     def may_move(self) -> bool:

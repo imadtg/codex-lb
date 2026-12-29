@@ -1,0 +1,243 @@
+{
+  "codex": "0.180.0",
+  "t3": "0.1.19-nightly.20261228.6939",
+  "base": "6c1832c83",
+  "provider": "synthetic",
+  "batches": [
+    {
+      "seeds": [
+        1571867013
+      ],
+      "executions_per_mode": 2,
+      "restores": 1,
+      "reference_seconds": 233.88,
+      "accelerated_seconds": 124.07,
+      "skipped_seconds": 41,
+      "compared": {
+        "stock-generated-1571867013": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "completed",
+              "quota",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "call",
+              "result",
+              "answer",
+              "warm-0",
+              "answer",
+              "request",
+              "update",
+              "continue"
+            ],
+            "actions": 1,
+            "attempts": [
+              0,
+              1
+            ],
+            "reset": 19,
+            "recipient": 1,
+            "submissions": 3
+          },
+          "accelerated_clock": {
+            "display_delay": 39.0,
+            "dispatch_delay": 44.752,
+            "base_second": 21,
+            "requested_delay": 43.285
+          },
+          "reference_clock": {
+            "display_delay": 63.0,
+            "dispatch_delay": 71.163,
+            "base_second": 57,
+            "requested_delay": 65.044
+          },
+          "skipped_seconds": 14
+        },
+        "stock-control-1571867013": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "completed",
+              "quota",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "call",
+              "result",
+              "answer",
+              "warm-0",
+              "answer",
+              "request",
+              "update",
+              "continue"
+            ],
+            "actions": 1,
+            "attempts": [
+              0
+            ],
+            "reset": 19,
+            "recipient": 0,
+            "submissions": 3
+          },
+          "accelerated_clock": {
+            "display_delay": 52.0,
+            "dispatch_delay": 55.515,
+            "base_second": 8,
+            "requested_delay": 54.359
+          },
+          "reference_clock": {
+            "display_delay": 51.0,
+            "dispatch_delay": 58.984,
+            "base_second": 9,
+            "requested_delay": 55.898
+          },
+          "skipped_seconds": 27
+        }
+      }
+    },
+    {
+      "seeds": [
+        235,
+        1571865892
+      ],
+      "executions_per_mode": 4,
+      "restores": 3,
+      "reference_seconds": 204.59,
+      "accelerated_seconds": 169.69,
+      "skipped_seconds": 4,
+      "compared": {
+        "stock-generated-235": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "quota",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "answer",
+              "update",
+              "request",
+              "continue"
+            ],
+            "actions": 0,
+            "attempts": [
+              0,
+              1,
+              2
+            ],
+            "reset": 18,
+            "recipient": 2,
+            "submissions": 2
+          },
+          "accelerated_clock": {
+            "display_delay": 20.0,
+            "dispatch_delay": 21.804,
+            "base_second": 40,
+            "requested_delay": 20.858
+          },
+          "reference_clock": {
+            "display_delay": 36.0,
+            "dispatch_delay": 39.914,
+            "base_second": 24,
+            "requested_delay": 39.436
+          },
+          "skipped_seconds": 0
+        },
+        "stock-control-235": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "quota",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "answer",
+              "update",
+              "request",
+              "continue"
+            ],
+            "actions": 0,
+            "attempts": [
+              0
+            ],
+            "reset": 18,
+            "recipient": 0,
+            "submissions": 2
+          },
+          "accelerated_clock": {
+            "display_delay": 28.0,
+            "dispatch_delay": 33.08,
+            "base_second": 32,
+            "requested_delay": 32.22
+          },
+          "reference_clock": {
+            "display_delay": 60.0,
+            "dispatch_delay": 61.98,
+            "base_second": 0,
+            "requested_delay": 60.969
+          },
+          "skipped_seconds": 4
+        },
+        "stock-generated-1571865892": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "call",
+              "result",
+              "answer",
+              "request"
+            ],
+            "actions": 1,
+            "attempts": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "reset": null,
+            "recipient": 3,
+            "submissions": 1
+          },
+          "accelerated_clock": null,
+          "reference_clock": null,
+          "skipped_seconds": 0
+        },
+        "stock-control-1571865892": {
+          "outcome": {
+            "runs": [
+              "completed",
+              "completed"
+            ],
+            "history": [
+              "start",
+              "call",
+              "result",
+              "answer",
+              "request"
+            ],
+            "actions": 1,
+            "attempts": [
+              0
+            ],
+            "reset": null,
+            "recipient": 0,
+            "submissions": 1
+          },
+          "accelerated_clock": null,
+          "reference_clock": null,
+          "skipped_seconds": 0
+        }
+      }
+    }
+  ]
+}

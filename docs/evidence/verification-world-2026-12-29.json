@@ -1,0 +1,361 @@
+{
+  "base": "6c1832c830c87382ae169be9e724831a0218de0a",
+  "date": "2026-12-29",
+  "decision_checks": {
+    "old_conversation": 56,
+    "focused": 127,
+    "recovered_misses": 71,
+    "operator_trial": {
+      "first_world": 1571865892,
+      "worlds": 512,
+      "inventory": "operators",
+      "population": 195,
+      "seed": 291226,
+      "freeze": "8a52de5c13b15c89dad762f6a20e04a6759f600df4f1978c40401594f21c0074",
+      "counts": {
+        "detected": 132,
+        "survived": 40,
+        "exception": 15,
+        "unreached": 8
+      },
+      "sites_with_any_exception": 21
+    },
+    "branch_trial": {
+      "first_world": 73912012,
+      "worlds": 512,
+      "inventory": "branches",
+      "population": 131,
+      "seed": 291226,
+      "freeze": "8a52de5c13b15c89dad762f6a20e04a6759f600df4f1978c40401594f21c0074",
+      "counts": {
+        "survived": 28,
+        "detected": 93,
+        "unreached": 6,
+        "exception": 4
+      },
+      "sites_with_any_exception": 13
+    },
+    "nightly_sample": {
+      "first_world": 41417672,
+      "worlds": 512,
+      "inventory": "branches",
+      "population": 131,
+      "seed": 41417672,
+      "freeze": "8a52de5c13b15c89dad762f6a20e04a6759f600df4f1978c40401594f21c0074",
+      "counts": {
+        "detected": 13,
+        "survived": 2,
+        "unreached": 1
+      },
+      "sites_with_any_exception": 2
+    }
+  },
+  "decision_environments": {
+    "first": 1571865892,
+    "worlds": 10000,
+    "coverage": {
+      "mode/ordinary": 2105,
+      "strategy/capacity_weighted": 1080,
+      "phase/visible": 985,
+      "history/compact": 1127,
+      "binding/portable": 5572,
+      "transport/http_stream": 3292,
+      "failure/retryable_transient": 2062,
+      "event/session": 4126,
+      "event/send": 34723,
+      "event/stale": 3829,
+      "event/stop": 6379,
+      "event/1/short": 3031,
+      "event/new_request": 27350,
+      "event/toggle_image": 4089,
+      "event/reasoning": 4019,
+      "event/compact": 4229,
+      "event/pending": 4154,
+      "event/search": 4134,
+      "event/0/short": 2977,
+      "event/accept": 3815,
+      "event/tool_call": 866,
+      "event/file": 4182,
+      "event/settled": 4176,
+      "event/1/long": 3009,
+      "event/0/long": 2987,
+      "mode/seeded": 1984,
+      "strategy/sequential_drain": 1190,
+      "phase/stale": 1031,
+      "history/text": 1083,
+      "transport/websocket": 3314,
+      "failure/quota": 1957,
+      "event/tick": 2997,
+      "event/lite": 4113,
+      "event/1/ready": 3072,
+      "event/unfenced": 3863,
+      "event/0/paused": 3005,
+      "event/missing": 4246,
+      "event/single": 4295,
+      "mode/backoff": 2020,
+      "strategy/round_robin": 1087,
+      "phase/uncertain": 1034,
+      "failure/rate_limit": 2028,
+      "event/quota": 4640,
+      "event/reconnect": 8069,
+      "event/disconnect": 4716,
+      "strategy/weekly_first": 1108,
+      "phase/stopped": 1024,
+      "history/reasoning": 1135,
+      "event/turn": 4186,
+      "event/delta": 4186,
+      "mode/denied": 1960,
+      "phase/refused": 945,
+      "history/pending": 1130,
+      "failure/account_unavailable": 2033,
+      "event/text": 4184,
+      "event/1/paused": 2879,
+      "mode/probe": 1931,
+      "history/lite": 1095,
+      "failure/non_retryable": 1920,
+      "event/portable": 4134,
+      "event/timeout": 1831,
+      "event/reject": 3771,
+      "event/0/ready": 3019,
+      "strategy/usage_weighted": 1076,
+      "phase/accepted": 1015,
+      "history/search": 1104,
+      "transport/http_bridge": 3394,
+      "strategy/relative_availability": 1115,
+      "phase/ready": 951,
+      "history/delta": 1090,
+      "binding/session": 1097,
+      "event/switch_model": 4071,
+      "phase/sent": 1002,
+      "history/settled": 1071,
+      "binding/single": 1070,
+      "history/missing": 1165,
+      "event/show": 938,
+      "binding/file": 1129,
+      "strategy/fill_first": 1128,
+      "strategy/single_account": 1112,
+      "binding/turn": 1132,
+      "phase/expired": 1032,
+      "event/resume": 478,
+      "phase/lost": 981,
+      "event/resume_interleaved": 439,
+      "strategy/reset_drain": 1104,
+      "event/resume_updated": 494,
+      "event/finish": 915
+    },
+    "violations": {}
+  },
+  "compiled_stress": {
+    "workload": {
+      "seed": 1571865892,
+      "paced": true,
+      "churn": true,
+      "turns": 460000000,
+      "shape_total_variation": 0.000653184161010684,
+      "compiled_seconds": 141.07939545297995,
+      "rows": 14773,
+      "counts": {
+        "regular": 8192,
+        "rare": 49,
+        "visited_rows": 14773,
+        "lookups": 461961412,
+        "changes": 52271263,
+        "during_dispatch": 4876888,
+        "ticks": 17257535,
+        "overlap": 118268096,
+        "stale": 80389,
+        "completed": 259012677,
+        "refusals": 2616379,
+        "stopped": 198370944,
+        "replacement_available": 841057,
+        "after_acceptance": 654967,
+        "shapes": 1351
+      },
+      "violations": {}
+    },
+    "history": {
+      "samples": 8241,
+      "counts": {
+        "pending": 1649,
+        "long": 8194,
+        "settled": 1665,
+        "owner_change": 403,
+        "resumed": 1892,
+        "with_update": 217,
+        "multiple_unanswered": 209,
+        "text": 1777,
+        "compact": 1684,
+        "search": 1466,
+        "short": 47
+      },
+      "violations": {}
+    },
+    "failover": {
+      "cases": 80,
+      "violations": []
+    },
+    "graph": {
+      "states": 9216,
+      "edges": 276480,
+      "outcomes": {
+        "dispatch": 12868,
+        "stop": 174088,
+        "quota": 89524
+      },
+      "missing": {},
+      "seeds": 0,
+      "first": 0,
+      "length": 0,
+      "violations": {}
+    },
+    "seconds": 349.42318560392596
+  },
+  "planned_slots": {
+    "coverage": 20,
+    "disagreement": 3,
+    "blind": 6,
+    "history": 6,
+    "disagreement-fallback": 5
+  },
+  "packaged": {
+    "codex": "0.180.0",
+    "t3": "0.1.19-nightly.20261228.6939",
+    "seeds": [
+      16,
+      1571865892,
+      235
+    ],
+    "synthetic_provider": true,
+    "cold": {
+      "seconds": 412.952,
+      "peak_child_rss_kib": 398344,
+      "cases": 6,
+      "differences": [],
+      "warm": 0,
+      "restored_prefixes": 0,
+      "skipped_seconds": 0,
+      "clocks": [
+        {
+          "display_delay": 70.0,
+          "dispatch_delay": 75.094,
+          "base_second": 50,
+          "requested_delay": 72.363
+        },
+        {
+          "display_delay": 47.0,
+          "dispatch_delay": 52.01,
+          "base_second": 13,
+          "requested_delay": 50.581
+        }
+      ]
+    },
+    "reuse_and_clock": {
+      "seconds": 320.393,
+      "peak_child_rss_kib": 400320,
+      "cases": 6,
+      "differences": [],
+      "warm": 3,
+      "restored_prefixes": 1,
+      "skipped_seconds": 60,
+      "clocks": [
+        {
+          "display_delay": 43.0,
+          "dispatch_delay": 47.619,
+          "base_second": 17,
+          "requested_delay": 46.772
+        },
+        {
+          "display_delay": 65.0,
+          "dispatch_delay": 70.223,
+          "base_second": 55,
+          "requested_delay": 69.453
+        }
+      ]
+    },
+    "reuse": {
+      "seconds": 408.363,
+      "peak_child_rss_kib": 425252,
+      "cases": 6,
+      "differences": [],
+      "warm": 3,
+      "restored_prefixes": 1,
+      "skipped_seconds": 0,
+      "clocks": [
+        {
+          "display_delay": 37.0,
+          "dispatch_delay": 40.169,
+          "base_second": 23,
+          "requested_delay": 38.725
+        },
+        {
+          "display_delay": 52.0,
+          "dispatch_delay": 55.878,
+          "base_second": 8,
+          "requested_delay": 53.561
+        }
+      ]
+    }
+  },
+  "routes": {
+    "native": {
+      "seconds": 82.656,
+      "outcomes": {
+        "stock-generated-16": "passed",
+        "stock-control-16": "passed",
+        "stock-generated-1571865892": "passed",
+        "stock-control-1571865892": "passed",
+        "stock-generated-235": "passed",
+        "stock-control-235": "passed",
+        "stock-generated-1571867013": "passed",
+        "stock-control-1571867013": "passed"
+      }
+    },
+    "v1": {
+      "seconds": 87.494,
+      "outcomes": {
+        "stock-generated-16": "passed",
+        "stock-control-16": "passed",
+        "stock-generated-1571865892": "passed",
+        "stock-control-1571865892": "passed",
+        "stock-generated-235": "failed",
+        "stock-control-235": "failed",
+        "stock-generated-1571867013": "failed",
+        "stock-control-1571867013": "failed"
+      },
+      "diagnosis": {
+        "235": "Both returned 502 on refusal with a developer update before the request.",
+        "1571867013": "Control sent the previous answer again alongside its anchor. Pool returned 502 on resumption."
+      }
+    }
+  },
+  "negative_control": {
+    "seed": 1571865892,
+    "native": {
+      "app.modules.proxy.replay_relocation.decide_relocation:115:4:branch": "detected"
+    },
+    "packaged": {
+      "app.modules.proxy.replay_relocation.decide_relocation:115:4:branch": "detected"
+    },
+    "v1": {
+      "app.modules.proxy.replay_relocation.decide_relocation:115:4:branch": "unreached"
+    }
+  },
+  "limits": [
+    "A single run per mode with different minute phases and machine load. Cold used disk and the reuse runs used tmpfs.",
+    "Peak RSS is the largest child, not combined memory. Only synthetic histories were used.",
+    "The decision environment is richer than the route and packaged subset. The churn rate is synthetic.",
+    "A decision trial earns detection only for an explicit disagreement. Sites can also crash on other inputs.",
+    "The branch inventory uses the same production functions with different operators. It is not a random sample of real faults."
+  ],
+  "final_harness_sha256": {
+    "scripts/continuity_world.py": "222767a28dc9942c82668279404a4be96d38af620ce6a119993e18dd6ee279db",
+    "scripts/overnight_continuity.py": "c114416c13747a9e527425ac3bbb68e41d70782c711fdec97c06ed4b1cbfdfd8",
+    "scripts/challenge_clients.py": "26316eb233de6480667379fed4f3b1ee423dbb31abd9e8577493246cd3c92340",
+    "scripts/calibrate_clients.py": "5d86e36ffe3e95c92e230d11cb9a32f9fc4b8b8952917d0fb013bb4d9deb1774",
+    "scripts/verify_continuity.py": "189ad6778c736f55eb5be878ae072fccc84c08c822087fdd013b9f7e4aa6f05c",
+    "tests/integration/test_continuity_client.py": "ca54f29dbcfdedd96184d840efefd1e5e85b12afb8b55add4eff0db2b3513f3e",
+    "tests/integration/client_acceleration.py": "41ef6fa922c14d8f7bdb995641c9ea25dcd94a009fb55be2c978f32dad909d4e",
+    "tests/integration/stock_t3.py": "aa73f3d66cf455b3436490fcf4773d36199c0f89bfb23d1a30ddbeb911dfb169",
+    "tests/integration/synthetic_client.py": "d8c0e906ce09f922406646f04948a9f8dab9625b7b1c8791864357785b79d940"
+  }
+}

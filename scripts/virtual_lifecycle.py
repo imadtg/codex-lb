@@ -2,15 +2,17 @@
 
 import argparse
 import json
+import random
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
 
 from scripts.compare_downstream import ROOT, git, isolated_env
+from scripts.virtual_conversation import RESUMES
 
 
 @dataclass(frozen=True)
@@ -30,21 +32,92 @@ def client_paths() -> dict[str, ClientPath]:
     return paths
 
 
+@dataclass(frozen=True)
+class Journey:
+    """Windows in first-dispatch order. Zero means immediate capacity."""
+
+    delays: tuple[int, ...]
+    followup: tuple[str, ...] = ("request",)
+    drop: bool = False
+    restart: str = ""
+    tool: bool = False
+    warmups: int = 0
+
+    @property
+    def scheduled(self) -> bool:
+        return "continue" in self.followup
+
+
+def generated(seed: int) -> Journey:
+    rng = random.Random(seed)
+    size = rng.choice((2, 3, 4))
+    first = rng.randrange(size)
+    scheduled = bool(rng.getrandbits(1))
+    steps = ["request"]
+    if scheduled:
+        steps.append("continue")
+    if rng.getrandbits(1):
+        steps.insert(rng.randrange(len(steps)), "update")
+    # Leave room for the client to round its deadline up to a minute.
+    delays = [rng.randint(180, 600) for _ in range(size)]
+    delays[first if scheduled else -1] = rng.randint(18, 25) if scheduled else 0
+    return Journey(
+        tuple(delays),
+        tuple(steps),
+        bool(rng.getrandbits(1)),
+        rng.choice(("", "before", "waiting") if scheduled else ("", "before")),
+        bool(rng.getrandbits(1)),
+        rng.randrange(3),
+    )
+
+
+def paired_plans(seeds) -> dict[str, Journey]:
+    plans = {}
+    for seed in seeds:
+        plan = generated(seed)
+        plans[f"stock-generated-{seed}"] = plan
+        plans[f"stock-control-{seed}"] = replace(plan, delays=(min(plan.delays),))
+    return plans
+
+
+def representative_seeds(first: int) -> tuple[int, int]:
+    """Keep the original draw. Sample the opposite outcome at a measured pool size."""
+    profile = json.loads((ROOT / "docs/evidence/continuity-shapes-2026-12-21.json").read_text())
+    weights = {int(size): weight for size, weight in profile["pools"].items() if 2 <= int(size) <= 4}
+    width = random.Random(first).choices(list(weights), weights=list(weights.values()))[0]
+    scheduled = generated(first).scheduled
+    for seed in range(first + 1, first + 10000):
+        plan = generated(seed)
+        if plan.scheduled != scheduled and len(plan.delays) == width:
+            return first, seed
+    raise ValueError("simulation failed to cover both recovery paths at the sampled pool size")
+
+
 def transfer_paths():
-    """Lose the first TCP connection before dispatch, with an uninterrupted control."""
     return {
-        "stock-transfer" + ("-drop" if drop else "") + ("-restart" if restart else ""): (drop, restart)
+        "stock-transfer" + ("-drop" if drop else "") + ("-restart" if restart else ""): Journey(
+            (3600, 0), drop=drop, restart="before" if restart else ""
+        )
         for drop, restart in product((False, True), repeat=2)
     }
 
 
-def pool_paths() -> dict[str, tuple[int, ...]]:
-    """Minutes to reset in order of first dispatch. Zero means the account can finish."""
+def pool_paths() -> dict[str, Journey]:
+    """Cross the reopening order with retained input. Zero means immediate capacity."""
+    paths = {"stock-pool-transfer": Journey((300, 200, 0))}
+    for first, (name, followup) in product(range(3), RESUMES.items()):
+        suffix = name.removeprefix("resume").replace("_", "-")
+        delays = tuple(20 if i == first else 240 + 60 * i for i in range(3))
+        paths[f"stock-pool-reset-{first}{suffix}"] = Journey(delays, followup)
+    return paths
+
+
+def journeys() -> dict[str, Journey]:
     return {
-        "stock-pool-transfer": (30, 20, 0),
-        **{
-            f"stock-pool-reset-{first}": tuple(10 if i == first else 20 + 5 * i for i in range(3)) for first in range(3)
-        },
+        **transfer_paths(),
+        **pool_paths(),
+        "stock-schedule": Journey((20,), RESUMES["resume"]),
+        "stock-schedule-restart": Journey((20,), RESUMES["resume"], restart="waiting"),
     }
 
 

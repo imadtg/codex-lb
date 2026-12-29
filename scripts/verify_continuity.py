@@ -9,32 +9,72 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from dataclasses import asdict
 from pathlib import Path
 
 from scripts.compare_downstream import ROOT, git, isolated_env
-from scripts.virtual_lifecycle import client_paths, pool_paths, transfer_paths
+from scripts.virtual_lifecycle import client_paths, journeys, paired_plans, pool_paths, representative_seeds
 
 CLIENT = "tests/integration/test_continuity_client.py"
+FINAL_SWEEP_SECONDS = 5
 REQUIRED = {
     "single",
     "handoff",
     "disconnect",
     "stock-owner",
     "stock-silent",
-    "stock-schedule",
-    "stock-schedule-restart",
     *client_paths(),
-    *transfer_paths(),
-    *pool_paths(),
+    *journeys(),
 }
 POOL = {"stock-transfer", *pool_paths()}
 TOOLS = ("LAB_CODEX", "LAB_SERVER", "LAB_BUN", "LAB_T3", "LAB_EFFECT")
 
 
-def stock(*, turn_reset: bool = False, required: set[str] = REQUIRED) -> dict[str, str]:
+def ordered_cases(seeds: list[int], offset: int = 0) -> list[str]:
+    """Alternate first role to avoid aligning one role with the minute boundary."""
+    return [
+        f"stock-{role}-{seed}"
+        for i, seed in enumerate(seeds, offset)
+        for role in (("generated", "control") if i % 2 else ("control", "generated"))
+    ]
+
+
+def reuse_plan(cases: list[str], seeds: list[int]) -> dict[str, dict[str, bool]]:
+    plans = paired_plans(seeds)
+    prefix = None
+    live = False
+    result = {}
+    for name in cases:
+        plan = plans[name]
+        key = (plan.tool, plan.warmups)
+        result[name] = dict(warm=live and not plan.restart, branch=plan.restart == "before" and prefix == key)
+        live = not plan.restart
+        if plan.restart == "before":
+            prefix = key
+    return result
+
+
+def stock(
+    *,
+    turn_reset: bool = False,
+    required: set[str] | list[str] = REQUIRED,
+    report: Path | None = None,
+    faketime: Path | None = None,
+    reuse: bool = False,
+    driver: str = "packaged",
+    fault: str | None = None,
+) -> dict[str, str]:
+    ordered = sorted(required) if isinstance(required, set) else required
+    required = set(ordered)
+    if len(ordered) != len(required):
+        raise ValueError("duplicate client case")
+    seeds = [int(name.removeprefix("stock-generated-")) for name in ordered if name.startswith("stock-generated-")]
+    tools = TOOLS[:2] if seeds and not required.intersection(REQUIRED) else TOOLS
+    if driver != "packaged":
+        tools = ()
     missing = [
         k
-        for k in TOOLS
+        for k in tools
         if not os.getenv(k) or not Path(os.environ[k]).is_absolute() or not Path(os.environ[k]).exists()
     ]
     if missing:
@@ -42,7 +82,38 @@ def stock(*, turn_reset: bool = False, required: set[str] = REQUIRED) -> dict[st
     with tempfile.TemporaryDirectory(prefix="stock-clients-") as directory:
         state = Path(directory)
         env = isolated_env(ROOT, state)
-        env.update({k: os.environ[k] for k in TOOLS})
+        env.update({k: os.environ[k] for k in tools})
+        env["LAB_TRACE_SEEDS"] = " ".join(map(str, sorted(seeds)))
+        if driver not in ("packaged", "native", "v1"):
+            raise ValueError("unknown client driver")
+        if fault:
+            if not report or reuse or faketime or turn_reset or not seeds or required != set(paired_plans(seeds)):
+                raise ValueError("fault injection requires a cold paired report")
+            env["LAB_BRANCH"] = fault
+        if reuse or driver != "packaged":
+            if turn_reset or not seeds or required != set(paired_plans(seeds)):
+                raise ValueError("requires paired synthetic conversations")
+            if driver != "packaged" and (reuse or faketime):
+                raise ValueError("route checks do not use client acceleration")
+            env["LAB_DRIVER"] = driver
+            if reuse:
+                env["LAB_REUSE"] = "1"
+        if faketime is not None:
+            if turn_reset or not seeds or required != set(paired_plans(seeds)):
+                raise ValueError("acceleration requires paired stock clients")
+            if not faketime.is_absolute() or not faketime.is_file() or any(c in str(faketime) for c in " :\t\n"):
+                raise ValueError("expected absolute path to libfaketimeMT")
+            clock = state / "wall-offset"
+            clock.write_text("+0\n")
+            env.update(
+                LAB_ACCELERATE="1",
+                LD_PRELOAD=str(faketime),
+                FAKETIME_TIMESTAMP_FILE=str(clock),
+                FAKETIME_DONT_FAKE_MONOTONIC="1",
+                FAKETIME_NO_CACHE="1",
+                FAKETIME_DISABLE_SHM="1",
+                NO_FAKE_STAT="1",
+            )
         if turn_reset:
             env["LAB_TURN_RESET"] = "1"
         xml = state / "client.xml"
@@ -52,16 +123,110 @@ def stock(*, turn_reset: bool = False, required: set[str] = REQUIRED) -> dict[st
                 "-m",
                 "pytest",
                 "-sq",
-                "--timeout=210",
+                "--timeout=300",
                 "--tb=short",
                 "--show-capture=no",
                 f"--junitxml={xml}",
-                *(f"{CLIENT}::test_current_client[{case}]" for case in sorted(required)),
+                *(f"{CLIENT}::test_current_client[{case}]" for case in ordered),
             ],
             cwd=ROOT,
             env=env,
         )
-        return stock_outcomes(xml, result.returncode, required)
+        outcomes = stock_outcomes(xml, result.returncode, required)
+        if report is not None:
+            paired = paired_results(xml, seeds, outcomes, driver=driver)
+            report.write_text(json.dumps(paired, indent=2) + "\n")
+            for name, row in paired.items():
+                outcomes["paired:" + name] = row["status"]
+        return outcomes
+
+
+def deadline_policy(clock: dict, reset: int) -> str | None:
+    """Only the phase within the minute and scheduler latency may differ."""
+    base = clock.get("base_second")
+    displayed = clock.get("display_delay")
+    request = clock.get("requested_delay")
+    sent = clock.get("dispatch_delay")
+    if not (
+        isinstance(base, int)
+        and 0 <= base < 60
+        and isinstance(displayed, (int, float))
+        and isinstance(request, (int, float))
+        and isinstance(sent, (int, float))
+        and displayed <= request <= sent < float("inf")
+    ):
+        return None
+    if displayed == reset:
+        return "exact"
+    if displayed == reset + 60 - (base + reset) % 60:
+        return "minute"
+    return None
+
+
+def paired_results(xml, seeds, outcomes, *, driver="packaged"):
+    """Require a unique matching observation for every requested seed."""
+    from scripts.paired_continuity import logical
+
+    rows = {}
+    traces = {}
+    reached = set()
+    diagnostics = {}
+    if xml.is_file():
+        for case in ET.parse(xml).iter("testcase"):
+            name = case.attrib["name"].split("[")[-1].rstrip("]")
+            if case.find("properties/property[@name='branch_reached']") is not None:
+                reached.add(name)
+            failure = case.find("failure")
+            if failure is not None:
+                message = failure.get("message", "")
+                if "route missing terminal" in message:
+                    diagnostics[name] = "missing_terminal"
+                if "route rejected" in message or "expected refusal" in message or "unexpected route status" in message:
+                    diagnostics[name] = "route_status"
+            for prop in case.findall("properties/property[@name='wire_shape']"):
+                traces.setdefault(name, []).append(json.loads(prop.attrib["value"]))
+            for prop in case.findall("properties/property[@name='paired']"):
+                rows.setdefault(name, []).append(json.loads(prop.attrib["value"]))
+    report = {}
+    for name, plan in paired_plans(seeds).items():
+        expected = json.loads(json.dumps(asdict(logical(plan))))
+        schedule = json.loads(json.dumps(asdict(plan)))
+        status = outcomes.get(name, "missing")
+        failed = status in CLIENT_ERRORS.values() or status == "failed"
+        row = {"schedule": schedule, "status": "failed" if failed else "inconclusive", "client": status}
+        if name in reached:
+            row["branch_reached"] = True
+        if name in diagnostics:
+            row["diagnostic"] = diagnostics[name]
+        if name in traces:
+            row["wire"] = traces[name]
+        if len(rows.get(name, [])) == 1:
+            evidence = rows[name][0]
+            if evidence.get("schedule") == schedule and evidence.get("expected") == expected:
+                if evidence.get("driver", "packaged") != driver:
+                    report[name] = row
+                    continue
+                observed = evidence.get("packaged" if driver == "packaged" else "route")
+                matches = evidence.get("simulation") == observed == expected
+                if plan.scheduled and driver == "packaged":
+                    clock = evidence.get("clock", {})
+                    if not {"base_second", "display_delay", "requested_delay", "dispatch_delay"} <= clock.keys():
+                        report[name] = row
+                        continue
+                    matches &= deadline_policy(clock, min(plan.delays)) is not None
+                row.update(evidence)
+                row["status"] = "passed" if matches and status == "passed" else "failed"
+        report[name] = row
+    for seed in seeds:
+        pooled = report[f"stock-generated-{seed}"]
+        control = report[f"stock-control-{seed}"]
+        if pooled["status"] == control["status"] == "passed":
+            pooled["comparison"] = "equivalent"
+        elif control["status"] == "passed" and pooled["status"] == "failed":
+            pooled["comparison"] = "pool_only_failure"
+        else:
+            pooled["comparison"] = "inconclusive"
+    return report
 
 
 CLIENT_ERRORS = {
@@ -137,17 +302,29 @@ def main() -> int:
     parser.add_argument("--provider", type=Path, help="dated Free probe report, checked offline")
     parser.add_argument("--first", type=int, default=0)
     scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--paired", type=int, metavar="COUNT", help="compare generated conversations in both drivers")
     scope.add_argument("--stock-only", action="store_true")
-    scope.add_argument("--pool-only", action="store_true", help="two transfers and three pool reset orders")
+    scope.add_argument("--pool-only", action="store_true", help="two transfers and nine scheduled recoveries")
     parser.add_argument("--turn-reset", action="store_true", help="test the optional T3 launcher in a private home")
     args = parser.parse_args()
+    if args.first < 0:
+        parser.error("negative seeds duplicate their positive counterparts")
+    if args.paired is not None and not 1 <= args.paired <= 128:
+        parser.error("--paired needs 1 to 128 packaged conversations per batch")
     if args.turn_reset and not args.stock_only:
         parser.error("--turn-reset requires --stock-only so the full gate always uses unmodified clients")
     folder = args.out.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     first = ["--first", str(args.first)]
     version = client_version()
-    if args.turn_reset:
+    full = not (args.stock_only or args.pool_only or args.paired)
+    if args.paired or full:
+        seeds = range(args.first, args.first + args.paired) if args.paired else representative_seeds(args.first)
+        required = set(paired_plans(seeds))
+        if full:
+            required |= REQUIRED
+        checks = stock(required=required, report=folder / "paired.json")
+    elif args.turn_reset:
         checks = stock(turn_reset=True)
     elif args.pool_only:
         checks = stock(required=POOL)
@@ -165,7 +342,18 @@ def main() -> int:
     results = {
         ("launcher:" if args.turn_reset else "") + k: v for k, v in checks.items() if not k.startswith("client:")
     }
-    if not (args.stock_only or args.pool_only):
+    if args.paired or full:
+        with tempfile.TemporaryDirectory(prefix="virtual-clients-") as run:
+            verification = subprocess.run(
+                [sys.executable, "-m", "scripts.paired_continuity", *first],
+                env=isolated_env(ROOT, Path(run)),
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+            )
+        (folder / "simulation.json").write_text(verification.stdout)
+        results["simulation"] = "passed" if verification.returncode == 0 else "failed_or_incomplete"
+    if full:
         commands = {
             "selector": [
                 "audit_virtual_account",
@@ -215,6 +403,7 @@ def main() -> int:
         "base": git("rev-parse", "HEAD").decode().strip(),
         "codex": version,
         "first": args.first,
+        "paired": args.paired,
         "stock_only": args.stock_only,
         "turn_reset": args.turn_reset,
         "checks": results,

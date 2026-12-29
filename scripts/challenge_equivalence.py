@@ -22,7 +22,7 @@ from unittest.mock import patch
 from app.core.balancer import logic
 from app.modules.proxy import replay_relocation, replay_safety
 from scripts import audit_equivalence as audit
-from scripts import stress_decisions
+from scripts import check_conversation, check_virtual_account, stress_decisions
 from scripts.check_conversation import inputs
 from scripts.virtual_account import Member, predict
 from scripts.virtual_conversation import BINDING, HISTORY, PHASE, TRANSPORT, Conversation
@@ -76,18 +76,35 @@ def fingerprint():
     root = Path(__file__).resolve().parents[1]
     files.extend(
         root / "scripts" / f"{name}.py"
-        for name in ("check_virtual_account", "check_conversation", "virtual_account", "virtual_conversation")
+        for name in (
+            "check_virtual_account",
+            "check_conversation",
+            "virtual_account",
+            "virtual_conversation",
+            "continuity_world",
+            "paired_continuity",
+            "virtual_lifecycle",
+        )
     )
     files.append(root / "tests/integration/test_logical_account.py")
     return hashlib.sha256(b"".join(f.read_bytes() for f in files)).hexdigest()
 
 
-def inventory():
+def inventory(*, branches=False):
     for module, names in SCOPE.items():
         for name in names:
             source, line = inspect.getsourcelines(getattr(module, name))
             tree = ast.parse("".join(source))
             for i, node in enumerate(ast.walk(tree)):
+                if branches:
+                    if isinstance(node, (ast.If, ast.IfExp)):
+                        yield (
+                            module,
+                            name,
+                            i,
+                            f"{module.__name__}.{name}:{line + node.lineno - 1}:{node.col_offset}:branch",
+                        )
+                    continue
                 if isinstance(node, ast.Compare) and len(node.ops) == 1:
                     op = node.ops[0]
                 elif isinstance(node, ast.BoolOp):
@@ -108,7 +125,10 @@ def mutant(module, name, index, hit):
     # The marker records reach even when the changed expression subsequently raises.
     tree = ast.parse(inspect.getsource(getattr(module, name)))
     node = list(ast.walk(tree))[index]
-    if isinstance(node, ast.Compare):
+    if isinstance(node, (ast.If, ast.IfExp)):
+        node.test = ast.UnaryOp(ast.Not(), node.test)
+        node = node.test
+    elif isinstance(node, ast.Compare):
         node.ops[0] = OPERATORS[type(node.ops[0])]()
     elif isinstance(node, ast.BoolOp):
         node.op = OPERATORS[type(node.op)]()
@@ -343,7 +363,20 @@ def check_context():
     return None
 
 
+def check_paired(seeds=range(128)):
+    """Replay identical conversations for each substitution. Keep the first disagreement."""
+    from scripts.paired_continuity import logical, simulate
+    from scripts.virtual_lifecycle import paired_plans
+
+    for case, plan in paired_plans(seeds).items():
+        if simulate(plan) != logical(plan):
+            return case
+    return None
+
+
 def checks(module, name, suite):
+    if suite == "paired":
+        return (check_paired,)
     if name == "failover_decision":
         return (check_failover,)
     if module is logic:
@@ -359,7 +392,7 @@ def checks(module, name, suite):
     return group[: {"base": 1, "expanded": 2, "full": 3}[suite]]
 
 
-def trial(site, *, suite="full"):
+def trial(site, *, suite="full", probe=None):
     module, name, index, label = site
     fired = False
 
@@ -373,12 +406,14 @@ def trial(site, *, suite="full"):
     with ExitStack() as patches:
         # Imports by value outlive a patch on the defining module. Replace all
         # bound references used by the checked entry points, then restore them.
-        for namespace in (*SCOPE, audit, stress_decisions):
+        check_conversation.select.cache_clear()
+        patches.callback(check_conversation.select.cache_clear)
+        for namespace in (*SCOPE, audit, stress_decisions, check_virtual_account, check_conversation):
             for alias, value in list(vars(namespace).items()):
                 if value is original:
                     patches.enter_context(patch.object(namespace, alias, altered))
         try:
-            for check in checks(module, name, suite):
+            for check in (probe,) if probe else checks(module, name, suite):
                 if issue := check():
                     break
         except Exception as exc:
@@ -388,19 +423,79 @@ def trial(site, *, suite="full"):
     return [label, "detected" if issue else "survived" if fired else "unreached", issue]
 
 
+def compare_sampling(first: int, selected: list[int]) -> dict:
+    """Compare equal budgets on the same sites. Use only fast, isolated executions."""
+    digest = fingerprint()
+    sites = list(inventory())
+    results = {}
+    for label, seeds in (("consecutive", list(range(first, first + len(selected)))), ("diverse", selected)):
+
+        def probe(seeds=seeds):
+            return check_paired(seeds)
+
+        if issue := probe():
+            raise RuntimeError(f"invalid clean control {issue}")
+        rows = [trial(site, probe=probe) for site in sites]
+        results[label] = dict(seeds=seeds, counts=Counter(row[1] for row in rows), rows=rows)
+    if fingerprint() != digest:
+        raise RuntimeError("candidate changed mid-campaign")
+    return dict(freeze=digest, population=len(sites), **results)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--freeze")
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--compare-sampling", type=Path, help="JSON with first and selected conversation seeds")
     parser.add_argument("--count", type=int, default=128)
-    parser.add_argument("--suite", choices=("base", "expanded", "full"), default="full")
+    parser.add_argument("--suite", choices=("base", "expanded", "full", "paired"), default="full")
+    parser.add_argument("--worlds", type=int, help="generate this many environmental traces per site")
+    parser.add_argument("--first-world", type=int, default=0)
+    parser.add_argument("--branches", action="store_true", help="independent branch inversion inventory")
     parser.add_argument("--remaining", action="store_true", help="test the complement of the original draw")
     args = parser.parse_args()
+    exceptions: dict[str, str] = {}
+    active = ""
+    if args.worlds is not None:
+        from scripts.continuity_world import CHECKS, generate
+
+        if args.worlds < 1 or args.compare_sampling:
+            parser.error("supply a positive separate environment budget")
+        worlds = [generate(i) for i in range(args.first_world, args.first_world + args.worlds)]
+
+        def probe():
+            for w in worlds:
+                for check in CHECKS:
+                    try:
+                        issue = check(w)
+                    except Exception as exc:
+                        # Independent worlds have no shared fixtures. A crash cannot
+                        # earn credit or suppress an explicit violation elsewhere.
+                        if not active:
+                            raise
+                        exceptions.setdefault(active, f"{w.seed}/{check.__name__}/{type(exc).__name__}")
+                        continue
+                    if issue:
+                        return f"{w.seed}/{check.__name__}/{issue}"
+            return None
+
+        if error := probe():
+            raise RuntimeError(f"clean world failed {error}")
+    else:
+        probe = None
+    if args.compare_sampling:
+        if not args.report:
+            parser.error("--compare-sampling requires --report")
+        plan = json.loads(args.compare_sampling.read_text())
+        if not plan["selected"] or len(plan["selected"]) != len(set(plan["selected"])):
+            parser.error("expected distinct seeds")
+        args.report.write_text(json.dumps(compare_sampling(plan["first"], plan["selected"]), indent=2) + "\n")
+        return
     digest = fingerprint()
-    sites = list(inventory())
+    sites = list(inventory(branches=args.branches))
     controls = dict.fromkeys(check for module, name, _, _ in sites for check in checks(module, name, args.suite))
-    for check in controls:
+    for check in () if probe else controls:
         if issue := check():
             raise RuntimeError(f"invalid clean control {check.__name__}: {issue}")
     if args.seed is None:
@@ -413,7 +508,13 @@ def main():
         selected = [site for site in sites if site not in selected]
     if not selected:
         parser.error("empty sample")
-    rows = [trial(site, suite=args.suite) for site in selected]
+    rows = []
+    for site in selected:
+        active = site[-1]
+        row = trial(site, suite=args.suite, probe=probe)
+        if active in exceptions and row[1] != "detected":
+            row = [active, "exception", exceptions[active]]
+        rows.append(row)
     if fingerprint() != digest:
         raise RuntimeError("candidate changed mid-campaign")
     counts = Counter(row[1] for row in rows)
@@ -423,7 +524,11 @@ def main():
                 seed=args.seed,
                 freeze=digest,
                 population=len(sites),
-                suite=args.suite,
+                suite="world" if probe else args.suite,
+                worlds=args.worlds,
+                first_world=args.first_world,
+                exceptions=exceptions,
+                inventory="branches" if args.branches else "operators",
                 remaining=args.remaining,
                 count=args.count,
                 counts=counts,
