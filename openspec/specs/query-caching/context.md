@@ -99,3 +99,7 @@ SQLite's single writer. The scheduler queues those short transactions with
 other local writers. The database still checks the producer lease after the
 wait. Collectors run outside the section so a slow dashboard query does not
 reserve the writer. Other processes can still contend for the file.
+
+### Forecast sampling
+
+[Depletion estimation](spec.md#requirement-burn-rate-is-measured-over-the-last-six-hours) uses elapsed time in a bounded history window. Dense polling of a whole-percent counter used to bury the last movement under unchanged rows. A reset between two readings invalidates that interval. Rows on either side can still contribute to separate intervals. The horizon bounds reads while the cache avoids rescanning unchanged history.
