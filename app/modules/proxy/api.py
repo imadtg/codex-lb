@@ -7137,6 +7137,7 @@ async def _stream_responses(
                 capacity_ready_event=capacity_ready_event,
                 handoff_task_sink=startup_handoff_tasks,
                 wait_for_silent_refusal=receipt is not None,
+                public_bridge=bridge_active and not codex_session_affinity and not forwarded_request,
                 codex_reset_headers=(
                     rate_limit_headers
                     if codex_stream
@@ -8325,6 +8326,7 @@ async def _probe_stream_startup_error(
     convert_event_errors: bool = False,
     codex_reset_headers: dict[str, str] | None = None,
     wait_for_silent_refusal: bool = False,
+    public_bridge: bool = False,
     selector_refusal_headers: dict[str, str] | None = None,
     timeout_seconds: float | None = None,
     capacity_wait_event: asyncio.Event | None = None,
@@ -8439,8 +8441,14 @@ async def _probe_stream_startup_error(
             scheduler=scheduler,
             clock=clock,
         )
-        if not probe_done and (codex_reset_headers is not None or wait_for_silent_refusal) and not leading_comments:
-            # Preserve the first read on silence until the first heartbeat is due.
+        # An admitted bridge may still be walking accounts. Keep the same
+        # first read alive, without extending unrelated preflight or forwarding.
+        admitted_public = public_bridge and capacity_ready_event is not None and capacity_ready_event.is_set()
+        if (
+            not probe_done
+            and not leading_comments
+            and (admitted_public or codex_reset_headers is not None or wait_for_silent_refusal)
+        ):
             settings = with_dashboard_overrides(get_settings())
             heartbeat = min(settings.sse_keepalive_interval_seconds, settings.proxy_request_budget_seconds)
             remaining = started + heartbeat - clock.monotonic()
@@ -8448,6 +8456,10 @@ async def _probe_stream_startup_error(
                 probe_done = await _wait_for_first_stream_probe(
                     first_task, timeout_seconds=remaining, capacity_wait_event=None, scheduler=scheduler, clock=clock
                 )
+            if not probe_done and admitted_public and 0 < settings.sse_keepalive_interval_seconds <= heartbeat:
+                # The body injector starts its clock at handoff. Flush the
+                # heartbeat due now instead of waiting a second interval.
+                leading_comments.append(SSE_KEEPALIVE_FRAME)
         if not probe_done:
             # Probe window elapsed before the first item arrived. Hand the still-
             # running task off to be consumed by the streamed response. asyncio.wait

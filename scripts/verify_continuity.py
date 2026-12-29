@@ -179,6 +179,10 @@ def paired_results(xml, seeds, outcomes, *, driver="packaged"):
             failure = case.find("failure")
             if failure is not None:
                 message = failure.get("message", "")
+                if "quota arrived after HTTP commitment" in message:
+                    diagnostics[name] = "streamed_quota"
+                if "wrong streamed reset" in message:
+                    diagnostics[name] = "wrong_streamed_reset"
                 if "route missing terminal" in message:
                     diagnostics[name] = "missing_terminal"
                 if "route rejected" in message or "expected refusal" in message or "unexpected route status" in message:

@@ -42,6 +42,15 @@ class Journey:
     restart: str = ""
     tool: bool = False
     warmups: int = 0
+    latency: str = "prompt"
+
+    def provider_delay(self, attempt: int) -> float:
+        """One fixed latency budget per journey, in seconds. Attempts are one-based."""
+        if self.latency == "spread":
+            return 2.5 / len(self.delays)
+        if (self.latency == "first" and attempt == 1) or (self.latency == "last" and attempt == len(self.delays)):
+            return 2.5
+        return 0.0
 
     @property
     def scheduled(self) -> bool:
@@ -68,6 +77,8 @@ def generated(seed: int) -> Journey:
         rng.choice(("", "before", "waiting") if scheduled else ("", "before")),
         bool(rng.getrandbits(1)),
         rng.randrange(3),
+        # Draw last so historical seeds retain their account and message order.
+        rng.choice(("prompt", "first", "last", "spread")),
     )
 
 

@@ -53,6 +53,12 @@ The [fast driver](../scripts/paired_continuity.py) calls production selection, f
 
 The clocks run in real time for packaged recovery. The simulated upstream refuses before accepting work. This comparison covers portable text and a local plan tool. Midstream interruption, ownership constraints, concurrent writes, arbitrary external side effects and live provider drift still need the separate checks below. The seed distribution is synthetic. The historical length and timing campaign is separate.
 
+### Slow account refusals
+
+An admitted public bridge can still send HTTP 429 while all accounts are silent. After its ordinary startup check, it waits at most until the first configured heartbeat or the request budget. This can delay HTTP headers for a silent provider. The first real frame returns immediately. The bridge sends a due heartbeat without waiting another interval. Once HTTP 200 has gone out, exhaustion must arrive as a terminal failure with any measured reset. See the [Responses contract](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-silent-public-bridge-refusals-through-the-first-heartbeat).
+
+A seeded journey now chooses prompt replies or places 2.5 seconds of simulated provider latency on the first member, on the last member or across all attempts. The single-account control gets the same total delay. Real route and packaged runs delay delivery of provider frames. The fast selection model only records the planned schedule. The nightly route stage also varies reply time around the startup and heartbeat deadlines using a virtual clock. A silent refusal that arrives as a streamed error before the expected heartbeat still fails the comparison, even if the deadline survived.
+
 ### Inline instructions during recovery
 
 The [Responses contract](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-ordinary-unanswered-follow-ups-across-durable-recovery) lets an ordinary full resend keep plain developer instructions before a question or between that question and a retry. The bridge checks the original positions after a completed answer and requires a matching stored prefix and an explicitly empty pending-tool list. It excludes the instructions only when checking whether an answer is present. The receiving account still gets each instruction in order. Lite tool bundles and native annotations have separate validation rules.

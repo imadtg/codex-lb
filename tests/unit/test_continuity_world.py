@@ -34,6 +34,20 @@ def test_generated_events_are_replayable_and_enabled():
         assert observations["coverage"]["event/" + name]
 
 
+def test_latency_varies_independently_of_reopening_and_preserves_control_cost():
+    plans = paired_plans(range(128))
+    assert {(p.scheduled, p.latency) for p in plans.values()} == {
+        (waiting, mode) for waiting in (False, True) for mode in ("prompt", "first", "last", "spread")
+    }
+    for p in plans.values():
+        delays = [p.provider_delay(i + 1) for i in range(len(p.delays))]
+        assert sum(delays) == pytest.approx(0 if p.latency == "prompt" else 2.5)
+        if p.latency == "last":
+            assert delays[-1] == 2.5
+        if p.latency == "first":
+            assert delays[0] == 2.5
+
+
 def test_budget_keeps_unranked_controls_replays_and_explicit_fallback():
     def plan():
         return list(islice(nightly.diverse(10, 400, [2, 4, 6, 8], budgeted=True, previous=(2, 1, 3, 5)), 20))

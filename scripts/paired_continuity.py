@@ -168,7 +168,9 @@ def campaign(first: int, count: int) -> dict:
         plan = generated(seed)
         # Changing a deadline by a second does not create a new kind of journey.
         first_open = min(plan.delays)
-        shapes.add(replace(plan, delays=tuple(int(delay != first_open) for delay in plan.delays)))
+        # Provider delays are exercised by the route and packaged drivers only.
+        coverage["planned_latency/" + plan.latency] += 1
+        shapes.add(replace(plan, latency="prompt", delays=tuple(int(delay != first_open) for delay in plan.delays)))
         coverage["scheduled" if plan.scheduled else "transfer"] += 1
         coverage["drop"] += int(plan.drop)
         coverage["restart"] += int(bool(plan.restart))

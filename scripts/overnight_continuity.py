@@ -33,6 +33,7 @@ def features(plan: Journey) -> tuple:
         plan.restart,
         plan.tool,
         plan.warmups,
+        plan.latency,
     )
 
 
@@ -190,6 +191,7 @@ def offline(module: str, *args: str, **extra: str) -> int:
 def routes(folder: Path) -> dict:
     shapes = folder / "shapes.json"
     expected = 2 * len(json.loads(shapes.read_text()))
+    boundary_test = "test_generated_silent_startup_boundaries"
     xml = folder / "routes.xml"
     code = offline(
         "pytest",
@@ -198,12 +200,20 @@ def routes(folder: Path) -> dict:
         "--show-capture=no",
         f"--junitxml={xml}",
         "tests/integration/test_logical_account.py",
+        f"tests/unit/test_responses_streaming_timeout_hardening.py::{boundary_test}",
         EQUIVALENCE_ROUTE_SHAPES=str(shapes),
     )
     cases = list(ET.parse(xml).iter("testcase")) if xml.exists() else []
     passed = {c.attrib["name"] for c in cases if not len(c)}
-    ok = not code and expected and len(passed) == len(cases) == expected
-    return dict(status="passed" if ok else "failed_or_incomplete", expected=expected, passed=len(passed))
+    boundaries = boundary_test in passed
+    passed.discard(boundary_test)
+    ok = not code and boundaries and expected and len(passed) == expected and len(cases) == expected + 1
+    return dict(
+        status="passed" if ok else "failed_or_incomplete",
+        expected=expected,
+        passed=len(passed),
+        silent_startup_boundaries=boundaries,
+    )
 
 
 def paired_batch(

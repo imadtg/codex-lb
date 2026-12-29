@@ -39,6 +39,12 @@ async def exercise(client, route, token, plan, submissions, public_resets, obser
             if response.status_code not in (200, 429):
                 raise AssertionError(("route rejected", response.status_code, response.json()["error"]["code"]))
             if refused:
+                if response.status_code == 200:
+                    _, events = decode(200, response.text)
+                    errors = [e["response"]["error"] for e in events if e.get("type") == "response.failed"]
+                    if len(errors) == 1 and errors[0].get("type") == "usage_limit_reached":
+                        assert errors[0].get("resets_at") == observations["opening"], "wrong streamed reset"
+                        raise AssertionError("quota arrived after HTTP commitment")
                 assert response.status_code == 429, ("expected refusal", response.status_code)
                 error = response.json()["error"]
                 assert error["code"] == "usage_limit_reached"

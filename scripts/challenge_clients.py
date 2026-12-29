@@ -19,7 +19,10 @@ def classify(clean: dict, altered: dict, checks: dict, *, driver: str) -> str:
     for name, row in altered.items():
         if not row.get("branch_reached"):
             continue
-        if row.get("diagnostic") in ("route_status", "missing_terminal") or row["client"] in CLIENT_ERRORS.values():
+        if (
+            row.get("diagnostic") in ("route_status", "missing_terminal", "streamed_quota", "wrong_streamed_reset")
+            or row["client"] in CLIENT_ERRORS.values()
+        ):
             return "detected"
         if row.get(key) and row[key] != clean[name][key]:
             return "detected"

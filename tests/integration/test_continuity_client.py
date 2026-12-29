@@ -418,6 +418,7 @@ async def test_current_client(
 
     class WS(_FakeBridgeUpstreamWebSocket):
         account: str
+        latency = 0.0
 
         async def send_text(self, text):
             nonlocal openings, started
@@ -468,6 +469,7 @@ async def test_current_client(
                         openings = tuple(started + delay if delay else 0 for delay in pool)
                         observations["opening"] = min(openings)
                     attempts.append((self.account, wire))
+                    self.latency = plan.provider_delay(len(attempts))
                     succeed = openings[len(attempts) - 1] == 0
                 if not succeed:
                     refusals.append(self.account)
@@ -566,6 +568,11 @@ async def test_current_client(
 
         async def receive(self):
             frame = await super().receive()
+            # Delay delivery of the first provider frame, never the submission
+            # itself or every subsequent chunk of a successful response.
+            if self.latency:
+                delay, self.latency = self.latency, 0.0
+                await asyncio.sleep(delay)
             if path and path.committed and frame.text and json.loads(frame.text)["type"] == "error":
                 await asyncio.wait_for(delivered.wait(), timeout=25)
             if path and frame.text and json.loads(frame.text)["type"] == "error":

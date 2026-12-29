@@ -445,3 +445,115 @@ async def test_chat_startup_probe_timeout_and_marker_grace_use_virtual_scheduler
     await scheduler.advance(0.5)
     assert await anext(stream) == 'data: {"type":"response.created"}\n\n'
     await scheduler.cancel_owned_tasks()
+
+
+@pytest.mark.asyncio
+async def test_generated_silent_startup_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross delivery order with admission, liveness and request-budget deadlines."""
+    from itertools import product
+
+    settings = proxy_api.get_settings().model_copy()
+    monkeypatch.setattr(proxy_api, "get_settings", lambda: settings)
+    created = 'data: {"type":"response.created","response":{"id":"r"}}\n\n'
+    failure = (
+        'data: {"type":"response.failed","response":{"error":{"type":"usage_limit_reached",'
+        '"code":"usage_limit_reached","message":"Quota","resets_at":1700000600}}}\n\n'
+    )
+    probe_seconds = 2.0
+    for heartbeat, budget, admitted, first in product(
+        (0.0, 1.0, 5.0, 10.0), (4.0, 20.0), (False, True), (created, failure)
+    ):
+        settings.sse_keepalive_interval_seconds = heartbeat
+        settings.proxy_request_budget_seconds = budget
+        boundary = max(probe_seconds, min(heartbeat, budget)) if admitted else probe_seconds
+        for edge, offset in product({probe_seconds, boundary}, (-0.001, 0.0, 0.001)):
+            delay = edge + offset
+            case = heartbeat, budget, admitted, first == created, delay
+            clock = VirtualClock()
+            scheduler = VirtualScheduler(clock)
+            ready = asyncio.Event()
+            if admitted:
+                ready.set()
+
+            async def source(after: float, frame: str) -> AsyncIterator[str]:
+                await scheduler.sleep(after)
+                yield frame
+                if frame == created:
+                    yield failure
+
+            probe = scheduler.create_task(
+                proxy_api._probe_stream_startup_error(
+                    source(delay, first),
+                    timeout_seconds=probe_seconds,
+                    public_bridge=True,
+                    capacity_ready_event=ready,
+                    scheduler=scheduler,
+                    clock=clock,
+                )
+            )
+            try:
+                # Before either event the client has seen nothing.
+                finish = min(delay, boundary)
+                await scheduler.advance(finish - 0.0001)
+                assert not probe.done(), case
+                await scheduler.advance(0.0001)
+                assert probe.done(), case
+                stream, error = probe.result()
+                if error is not None:
+                    assert first == failure and delay <= boundary, case
+                    assert not isinstance(error, ProxyResponseError) and error.error is not None
+                    assert error.error.resets_at == 1700000600
+                else:
+                    assert first == created or delay >= boundary, case
+                    frames = scheduler.create_task(proxy_api._read_first_stream_item(stream))
+                    await scheduler.drain()
+                    if admitted and 0 < heartbeat <= boundary and delay > boundary:
+                        assert frames.done() and frames.result() == SSE_KEEPALIVE_FRAME, case
+                    await scheduler.advance(max(0.0, delay - finish))
+                    assert frames.done(), case
+                    wire = [frames.result(), *[block async for block in stream]]
+                    if wire[0] == SSE_KEEPALIVE_FRAME:
+                        assert admitted and 0 < heartbeat <= boundary <= delay, case
+                        wire.pop(0)
+                    assert wire == ([created, failure] if first == created else [failure]), case
+                assert all(task.done() for task in scheduler.owned_tasks), case
+            finally:
+                await scheduler.cancel_owned_tasks()
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_silent_bridge_wait_reaps_provider_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = VirtualClock()
+    scheduler = VirtualScheduler(clock)
+    ready = asyncio.Event()
+    ready.set()
+    closed = asyncio.Event()
+    settings = proxy_api.get_settings().model_copy(update={"sse_keepalive_interval_seconds": 10.0})
+    monkeypatch.setattr(proxy_api, "get_settings", lambda: settings)
+
+    async def source() -> AsyncIterator[str]:
+        try:
+            await scheduler.sleep(12)
+            yield SSE_KEEPALIVE_FRAME
+        finally:
+            closed.set()
+
+    probe = scheduler.create_task(
+        proxy_api._probe_stream_startup_error(
+            source(),
+            public_bridge=True,
+            capacity_ready_event=ready,
+            timeout_seconds=2,
+            scheduler=scheduler,
+            clock=clock,
+        )
+    )
+    try:
+        await scheduler.advance(3)
+        assert not probe.done()
+        probe.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await probe
+        assert closed.is_set() and all(task.done() for task in scheduler.owned_tasks)
+    finally:
+        await scheduler.cancel_owned_tasks()
