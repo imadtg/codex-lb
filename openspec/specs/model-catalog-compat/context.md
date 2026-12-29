@@ -65,3 +65,7 @@ to receive catalog changes. Instruction projection does not infer namespace,
 WebSocket or Responses Lite support; those retain their existing contracts.
 
 A catalog refresh can leave some accounts unknown. For a model advertised by a peer, retain omissions from accounts with known catalogs on the same plan. Preserve plan fallback for unknown peers and require normal telemetry for separately metered exceptions, including bridge admission.
+
+### Discovery during a quota closure
+
+[Retention](spec.md#requirement-model-registry-refresh-retains-temporarily-rate--or-quota-limited-accounts) keeps a temporary loss of capacity separate from evidence of model support. Consider an exhausted Plus member and a Free member that lacks the requested model. A poll of Free alone cannot establish that Plus dropped support. Reuse the last known Plus catalog while it remains valid, without probing the exhausted account. When every member is limited, reconcile normal expiry and prune departed accounts locally without recording a new upstream observation.

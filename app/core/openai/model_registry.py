@@ -858,13 +858,18 @@ class ModelRegistry:
         *,
         per_account_results: dict[str, tuple[str, list[UpstreamModel]]] | None = None,
         active_account_plans: dict[str, str] | None = None,
+        prune_only: bool = False,
     ) -> None:
-        if not per_plan_results:
+        if prune_only and (per_plan_results or per_account_results or active_account_plans is None):
+            raise ValueError("catalog pruning requires only the retained account plans")
+        if not per_plan_results and not prune_only:
             logger.warning("Model registry refresh produced no plan results; keeping cached snapshot")
             return
 
         async with self._lock:
             previous = self._snapshot
+            if prune_only and previous is None:
+                return
             try:
                 models: dict[str, UpstreamModel] = {}
                 model_plans: dict[str, set[str]] = {}
@@ -1096,7 +1101,7 @@ class ModelRegistry:
                     model_service_tier_plans=frozen_model_service_tier_plans,
                     model_service_tier_accounts=frozen_model_service_tier_accounts,
                     account_plans=account_plans,
-                    fetched_at=time.monotonic(),
+                    fetched_at=previous.fetched_at if prune_only and previous is not None else time.monotonic(),
                     model_accounts=frozen_model_accounts,
                     account_catalogs_authoritative=authoritative_account_catalogs,
                     bootstrap_floor_active=bootstrap_floor_active,
