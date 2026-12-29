@@ -711,6 +711,7 @@ async def test_native_model_switch_instructions(async_client, app_instance, monk
     "case",
     [
         "single",
+        "updates",
         "catalog",
         "web_history",
         "web_gap",
@@ -747,6 +748,7 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
     else:
         _install_bridge_settings(monkeypatch, enabled=True)
 
+    succeeds = case in ("healthy", "catalog", "web_history", "web_gap", "updates")
     pool_size = len(walk) if walk else (1 if case == "single" else 2)
     count = walk.index(0) + 1 if walk and 0 in walk else pool_size
     if walk and case in ("local", "accepted"):
@@ -781,7 +783,7 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
                     )
                     operations.append(pending.all())
             seen.append((self.account, json.loads(text)))
-            if len(seen) == count + 1 and case in ("healthy", "catalog", "web_history", "web_gap"):
+            if len(seen) == count + 1 and succeeds:
                 return await super().send_text(text)
             self.sent_text.append(text)
             if committed and len(seen) == count + 1:
@@ -876,6 +878,10 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
     if case == "unknown":
         metadata["unknown"] = "x"
     history.extend([*first["output"], {"role": "user", "content": "Next."}])
+    if case == "updates":
+        history[-2]["phase"] = "final_answer"
+        history.insert(-1, {"role": "developer", "content": "First update."})
+        history.extend([{"role": "developer", "content": "Second update."}, {"role": "user", "content": "Resume."}])
     if case == "catalog":
         history[-1:-1] = [
             {**base, "id": f"msg_update{i}", "content": [{"type": "input_text", "text": f"update {i}"}]}
@@ -950,6 +956,8 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
         assert seen[2][0] != seen[1][0]
         assert seen[2][1]["client_metadata"]["root_turn_id"] == "root"
         assert "previous_response_id" not in seen[2][1]
+    if case == "updates":
+        assert seen[-1][1]["input"] == history
     if case == "web_gap":
         replay = seen[-1][1]["input"]
         assert replay[1] == records[0]
@@ -962,7 +970,7 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
     if case == "catalog":
         assert seen[-1][1]["tools"] == [search]
         assert [x["content"] for x in seen[-1][1]["input"][-4:]] == [x["content"] for x in history[-4:]]
-    if case in ("healthy", "catalog", "web_history", "web_gap"):
+    if succeeds:
         _completed(result)
     elif case == "local":
         # Native streams can commit a keepalive before the spare rejects the payload.
@@ -998,7 +1006,7 @@ async def exercise_quota_followup(async_client, app_instance, monkeypatch, route
             await asyncio.sleep(0.05)
     if committed or walk:
         assert len(statuses) == count + 1
-    assert statuses.count("finalized") == 1 + int(case in ("healthy", "catalog", "web_history", "web_gap")), statuses
+    assert statuses.count("finalized") == 1 + int(succeeds), statuses
     assert set(statuses) <= {"released", "finalized"}, statuses
 
 

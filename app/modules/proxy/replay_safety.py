@@ -14,7 +14,7 @@ from typing import cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from app.core.openai.requests import extract_input_file_ids
+from app.core.openai.requests import extract_input_file_ids, is_responses_lite_input
 from app.core.types import JsonValue
 from app.core.utils.sse import parse_sse_data_json
 
@@ -1811,43 +1811,71 @@ def project_http_quota_history(payload: Mapping[str, JsonValue]) -> list[JsonVal
     return wire
 
 
-def _codex_followup_context(raw: list[dict[str, JsonValue]], stored_count: int) -> range:
-    """Bound the unanswered tail. Only developer items in it are transparent to proof."""
-    end = len(raw) - 1
-    if raw[end].get("role") != "user":
-        return range(0)
-    start = end
+def _unanswered_followup_context(raw: Sequence[JsonValue], stored_count: int, *, native_envelope: bool) -> set[int]:
+    """Identify updates that can be ignored for proof only, using original positions."""
+    if not 0 < stored_count < len(raw):
+        return set()
+    last = raw[-1]
+    if not isinstance(last, dict) or last.get("role") != "user" or last.get("type", "message") != "message":
+        return set()
+    updates: set[int] = set()
     requires_final_answer = False
-    while start > stored_count:
-        update = raw[start - 1]
-        # A refusal leaves the original user message in the next full resend.
-        # Keep every user in the settlement proof, including retries and steers.
-        if update.get("role") == "user" and update.get("type") in (None, "message"):
-            start -= 1
-            continue
-        if update.get("role") != "developer":
+    for index in range(len(raw) - 2, stored_count - 1, -1):
+        item = raw[index]
+        if not isinstance(item, dict):
             break
-        if not _codex_trailing_context(update):
-            # Plain inline instructions survive chained requests. They are
-            # transparent only at a completed native turn, never after tools.
+        if item.get("role") == "user" and item.get("type", "message") == "message":
+            continue
+        if item.get("role") != "developer":
+            if _completed_codex_answer(item) and (not requires_final_answer or item.get("phase") == "final_answer"):
+                return updates
+            break
+        # Only the native envelope has already validated IDs, annotations and local tools.
+        if not (native_envelope and _codex_trailing_context(item)):
             if (
-                update.keys() - {"type", "role", "content", "status"}
-                or update.get("type") not in (None, "message")
-                or update.get("status") not in (None, "completed")
-                or not _message_has_valid_account_neutral_content(update)
+                item.keys() - {"type", "role", "content", "status"}
+                or item.get("type", "message") != "message"
+                or item.get("status") not in (None, "completed")
+                or not _message_has_valid_account_neutral_content(item)
                 or (
-                    isinstance(content := update.get("content"), list)
+                    isinstance(content := item.get("content"), list)
                     and any(not isinstance(part, dict) or part.get("type") != "input_text" for part in content)
                 )
             ):
-                return range(0)
+                break
             requires_final_answer = True
-        start -= 1
-    if start <= stored_count or start == end or not _completed_codex_answer(raw[start - 1]):
-        return range(0)
-    if requires_final_answer and raw[start - 1].get("phase") != "final_answer":
-        return range(0)
-    return range(start, end)
+        updates.add(index)
+    return set()
+
+
+def durable_resend_retains_required_context(
+    input_items: list[JsonValue],
+    *,
+    stored_count: int,
+    pending_tool_calls: Mapping[str, str] | None,
+    hoisted_instruction_positions: Sequence[int],
+    client_anchored: bool,
+) -> bool:
+    """Classify after fingerprint verification. Never use the proof as wire input."""
+    if (
+        pending_tool_calls == {}
+        and not client_anchored
+        and not any(pos >= stored_count for pos in hoisted_instruction_positions)
+    ):
+        updates = _unanswered_followup_context(input_items, stored_count, native_envelope=False)
+        # Lite has its own narrower developer interleave rules.
+        if updates and not is_responses_lite_input(input_items):
+            input_items = [item for i, item in enumerate(input_items) if i not in updates]
+    projection = project_responses_input_for_account_neutral_fresh_replay(
+        input_items,
+        stored_count=stored_count,
+        strip_encrypted_client_tool_calls=True,
+        preserve_developer_message_ids=True,
+        hoisted_instruction_positions=hoisted_instruction_positions,
+    )
+    return projection is not None and responses_replay_projection_retains_required_context(
+        projection, pending_tool_calls=pending_tool_calls, allow_same_owner_agent_messages=True
+    )
 
 
 def project_codex_replay_input(
@@ -1867,7 +1895,9 @@ def project_codex_replay_input(
     if wire is None or not 0 < stored_count < len(wire):
         return None
     raw = cast(list[dict[str, JsonValue]], payload["input"])
-    context = _codex_followup_context(raw, stored_count) if pending_tool_calls == {} else range(0)
+    context = (
+        _unanswered_followup_context(raw, stored_count, native_envelope=True) if pending_tool_calls == {} else set()
+    )
     proof: list[JsonValue] = []
     prefix_size = 0
     repeated: set[str] = set()

@@ -755,9 +755,9 @@ The bridge records the operation under the scoped thread and projected body
 before sending it. A process restart can change a derived cache key without
 creating another turn. Explicit cache keys remain significant.
 
-The normal request parser moves plain developer messages into the instructions
-field. During a model switch, their recorded positions distinguish a block
-between a final answer and the next user message from a partial turn.
+The parser keeps plain developer messages inline. It records the positions
+of hoisted system instructions so replay can distinguish those from an
+uninterrupted sequence of messages during a model switch.
 Native replay preserves completed client tool searches, single and multiple
 queries, page opens and page matches. These records cannot establish
 completion or restore unpublished results. See the
@@ -891,3 +891,5 @@ Measured history lengths, session reuse and request timing constrain the workloa
 ### Unanswered Codex messages across a reset
 
 Automatic resume and manual retries can append user messages and developer updates while the previous completed response stays unchanged. Validate the whole contiguous group against that response. Only the validated developer items are transparent to the proof. User messages still participate and all of them stay in order on the wire. This does not expand recovery for a delta, an unresolved tool call or a response already in progress.
+
+On ordinary HTTP bridge resends, look for plain updates before projecting away IDs or bookkeeping. An empty tool manifest provides evidence that a missing manifest cannot. The Lite bundle has separate rules for developer messages around calls and in the stored prefix. Native annotations require prior native validation. See the [upstream normalization change](../../changes/preserve-chained-developer-messages/proposal.md).

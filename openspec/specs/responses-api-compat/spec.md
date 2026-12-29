@@ -4536,10 +4536,10 @@ The service MUST classify an upstream `invalid_request_error` with `param=input`
 
 ### Requirement: Non-message system and developer input items are preserved
 
-When normalizing Responses or compact request `input`, the service MUST only
-hoist items that are instruction messages — `system`/`developer`-role items
-whose `type` is omitted or `"message"` — into the top-level `instructions`
-field. Any `system`/`developer`-role input item carrying any other `type`
+When normalizing Responses or compact request `input`, the service MUST retain
+developer messages in their original positions with normal message sanitization.
+Only system messages with omitted `type` or `type: "message"` move into top-level
+`instructions`, except those retained as developer messages for JSON mode. Any `system`/`developer`-role input item carrying any other `type`
 value, including item types the service does not model, MUST be forwarded
 upstream unchanged and in its original input position. This preservation MUST
 hold both when the request is validated and when the request is serialized for
@@ -4549,9 +4549,9 @@ MUST NOT be stripped from a preserved item. When compact requests exceed the
 upstream input budget and
 the service trims the input middle, preserved non-message `system`/`developer`
 items MUST be treated as trim anchors and retained in the trimmed payload
-rather than replaced by the trim marker. When a non-message
+and MUST survive trimming. When a developer message or non-message
 `system`/`developer` item is preserved and the request carries no top-level
-`instructions` and no hoistable instruction messages, the service MUST default
+`instructions` and no hoistable system messages, the service MUST default
 `instructions` to the empty string so the request still validates and
 forwards. Requests whose input contains an `additional_tools` item remain
 governed by the Responses Lite rule that leaves the entire input array and
@@ -4561,10 +4561,9 @@ top-level `instructions` unchanged.
 
 - **WHEN** a Responses or compact request `input` contains a typed, non-message
   item such as `{"type": "future_directive", "role": "developer", ...}`
-  alongside developer instruction messages and user messages
-- **THEN** the developer instruction messages are hoisted into `instructions`
-- **AND** the `future_directive` item remains in `input` unchanged, in its
-  original position
+  alongside developer, system and user messages
+- **THEN** the system instruction messages are hoisted into `instructions`
+- **AND** the developer messages and the unchanged `future_directive` retain their original input positions
 - **AND** the upstream-serialized payload retains the item unchanged
 
 #### Scenario: preserved directive keeps reasoning and tool-call keys
@@ -4600,6 +4599,12 @@ top-level `instructions` unchanged.
 - **WHEN** an OpenAI-compatible client sends `input` containing
   `{"role": "system", "content": "sys"}` without a `type` field
 - **THEN** that item is hoisted into `instructions` as before
+
+#### Scenario: developer input messages remain in input across chained requests
+
+- **WHEN** a Responses or compact request `input` contains a `developer` message (with or without `additional_tools`, with or without `previous_response_id`, and with or without top-level `instructions`)
+- **THEN** the `developer` message remains in `input` in its original position and is not hoisted into `instructions`
+- **AND** top-level `instructions` remains unchanged if provided or defaults to `""` if omitted or `null`
 
 ### Requirement: Responses Lite follow-up transformations fail closed
 
@@ -13799,3 +13804,16 @@ With an exact stored prefix and an empty tool manifest, native recovery SHALL pr
 #### Scenario: A new message cannot repair missing evidence
 - **WHEN** the history relies on plain developer updates after commentary, an unverified prefix, an unsettled call or account-bound state
 - **THEN** appending more user messages cannot make the history eligible for relocation
+
+### Requirement: Preserve ordinary unanswered follow-ups across durable recovery
+
+For an unanchored non-Lite HTTP bridge resend with a fingerprint-verified prefix and a known empty pending-tool manifest, the proxy SHALL recognize plain text developer updates among unanswered user messages immediately after a retained completed `final_answer` outside the prefix. The sequence MUST end in a user message. Updates MUST contribute no evidence of completion or settlement. Replay MUST preserve the messages in order and deliver the retained answer exactly once.
+
+#### Scenario: Instructions arrive before a request or during a refusal
+- **WHEN** an eligible account can take a complete turn with an inline update before the question or between the unanswered question and a continuation
+- **THEN** the receiving account sees the entire turn once, including the update in its original position
+
+#### Scenario: Raw evidence remains necessary
+- **WHEN** the update carries an ID, metadata, non-text content or unsupported fields, a hoisted instruction interrupts the suffix, the answer is commentary, the prefix differs, or the manifest is unknown or nonempty
+- **THEN** this rule grants no replay permission
+- **AND** existing Lite, native, client anchor, account binding and tool settlement restrictions still apply

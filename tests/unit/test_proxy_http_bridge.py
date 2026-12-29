@@ -21167,18 +21167,10 @@ def test_verified_durable_full_resend_rejects_commentary_and_agent_message_when_
         latest_pending_tool_calls={"call-1": "custom_tool_call"},
     )
     assert http_bridge_streaming_module._verify_durable_full_resend(omitted_payload, durable_lookup) is None
-    projection = http_bridge_streaming_module.project_responses_input_for_account_neutral_fresh_replay(
-        omitted_call_input,
+    assert not http_bridge_streaming_module._durable_full_resend_suffix_has_safe_context(
+        omitted_payload,
         stored_count=len(stored_input_items),
-        preserve_developer_message_ids=True,
-    )
-    assert projection is not None
-    assert (
-        http_bridge_streaming_module._durable_full_resend_suffix_has_safe_context(
-            projection,
-            pending_tool_calls=durable_lookup.latest_pending_tool_calls,
-        )
-        is False
+        pending_tool_calls=durable_lookup.latest_pending_tool_calls,
     )
 
     settled_tool_input: list[proxy_service.JsonValue] = [

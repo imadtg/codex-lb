@@ -53,6 +53,12 @@ The [fast driver](../scripts/paired_continuity.py) calls production selection, f
 
 The clocks run in real time for packaged recovery. The simulated upstream refuses before accepting work. This comparison covers portable text and a local plan tool. Midstream interruption, ownership constraints, concurrent writes, arbitrary external side effects and live provider drift still need the separate checks below. The seed distribution is synthetic. The historical length and timing campaign is separate.
 
+### Inline instructions during recovery
+
+The [Responses contract](../openspec/specs/responses-api-compat/spec.md#requirement-preserve-ordinary-unanswered-follow-ups-across-durable-recovery) lets an ordinary full resend keep plain developer instructions before a question or between that question and a retry. The bridge checks the original positions after a completed answer and requires a matching stored prefix and an explicitly empty pending-tool list. It excludes the instructions only when checking whether an answer is present. The receiving account still gets each instruction in order. Lite tool bundles and native annotations have separate validation rules.
+
+Seeds 235 and 1571867013 exercise both orderings in the route comparison. Check the delivered history even when both requests finish successfully. A reconnect to the same account can duplicate a prior answer if the proxy combines the old response ID with an untrimmed reply.
+
 ### Calibration on December 28
 
 On the working tree based on `6c1832c83`, seeds 3, 12, 13 and 14 passed on the pool and on the one-account control with Codex 0.180.0 and T3 0.1.19-nightly.20261228.6924. The 10,000 schedules beginning at 12 covered 1,092 distinct shapes with no fast-driver violation. The two packaged timed recoveries tested a different account reopening first. The displayed delay depends on the second of the minute when each run starts. Seed 12 reported 23 seconds at the wire in both executions. T3 rounded to the next minute, so one run displayed 72 seconds and the other 32.

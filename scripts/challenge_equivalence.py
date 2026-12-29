@@ -48,7 +48,12 @@ SCOPE = {
         "_names_a_prior_response",
         "_current_turn_payload",
     ),
-    replay_safety: ("project_codex_replay_input", "project_http_quota_history", "_codex_followup_context"),
+    replay_safety: (
+        "project_codex_replay_input",
+        "project_http_quota_history",
+        "_unanswered_followup_context",
+        "durable_resend_retains_required_context",
+    ),
 }
 OPERATORS = {
     ast.Lt: ast.LtE,
@@ -347,6 +352,15 @@ def check_context():
                 )
                 if actual != (body if expected else None):
                     return "unanswered_context"
+                ordinary = replay_safety.durable_resend_retains_required_context(
+                    json.loads(json.dumps(body)),
+                    stored_count=1,
+                    pending_tool_calls=manifest,
+                    hoisted_instruction_positions=(),
+                    client_anchored=False,
+                )
+                if ordinary != expected:
+                    return "ordinary_unanswered_context"
     variants = (
         {"status": "in_progress"},
         {"extra": True},
@@ -358,8 +372,33 @@ def check_context():
         result = replay_safety.project_codex_replay_input(
             {"model": "gpt-5.4", "input": json.loads(json.dumps(body))}, stored_count=count, pending_tool_calls={}
         )
-        if result is not None:
+        if result is not None or replay_safety.durable_resend_retains_required_context(
+            json.loads(json.dumps(body)),
+            stored_count=count,
+            pending_tool_calls={},
+            hoisted_instruction_positions=(),
+            client_anchored=False,
+        ):
             return "unverified_context"
+
+    # These inputs differ only in evidence that is absent from the portable client model.
+    for anchored, lite, hoisted in itertools.product((False, True), repeat=3):
+        prefix = [audit.PREFIX["lite"], audit.ASK] if lite else [audit.ASK]
+        body = [
+            *prefix,
+            {**audit.ANSWER, "phase": "final_answer"},
+            {"role": "developer", "content": "Update"},
+            audit.NEXT,
+        ]
+        allowed = replay_safety.durable_resend_retains_required_context(
+            json.loads(json.dumps(body)),
+            stored_count=len(prefix),
+            pending_tool_calls={},
+            hoisted_instruction_positions=(len(prefix) + 1,) if hoisted else (),
+            client_anchored=anchored,
+        )
+        if allowed != (not anchored and not lite and not hoisted):
+            return "unverified_ordinary_context"
     return None
 
 

@@ -367,7 +367,7 @@ def _normalize_responses_input_instructions_with_positions(
     # Codex deliberately places the Lite tool bundle and base instructions in
     # the input prefix. Keep that wire shape intact instead of lifting its
     # developer message into the top-level ``instructions`` field.
-    if _is_responses_lite_input(input_value):
+    if is_responses_lite_input(input_value):
         if (
             data.get("tools")
             and not data.get("previous_response_id")
@@ -469,7 +469,7 @@ def _requests_json_object_format(text: JsonValue) -> bool:
     return text_format is not None and text_format.get("type") == "json_object"
 
 
-def _is_responses_lite_input(input_value: list[JsonValue]) -> bool:
+def is_responses_lite_input(input_value: list[JsonValue]) -> bool:
     # Responses Lite requests carry their tool bundle as an input item with
     # type=additional_tools and deliberately place base instructions as a
     # developer message in input (with empty top-level instructions). That
@@ -515,7 +515,7 @@ def _has_duplicate_catalog_preface(items: list[JsonValue]) -> bool:
 
 def responses_input_uses_lite_tools(input_value: JsonValue, *, tools: JsonValue) -> bool:
     # A bundle in retained history outlives the active transport mode.
-    return not tools and is_json_list(input_value) and _is_responses_lite_input(input_value)
+    return not tools and is_json_list(input_value) and is_responses_lite_input(input_value)
 
 
 def _merge_responses_instructions(existing: str, extra_parts: list[str]) -> str:

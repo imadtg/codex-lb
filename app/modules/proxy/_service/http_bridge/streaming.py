@@ -309,16 +309,15 @@ from app.modules.proxy.helpers import (
 )
 from app.modules.proxy.replay_relocation import RelocationInputs, VerifiedCodexPrefix, decide_relocation
 from app.modules.proxy.replay_safety import (
-    AccountNeutralReplayProjection,
     codex_projection_rejection_reason,
     codex_replay_controls,
+    durable_resend_retains_required_context,
     input_prefix_fingerprints,
     project_codex_unanchored_input,
     project_http_quota_history,
     project_responses_input_for_account_neutral_fresh_replay,
     responses_input_suffix_has_response_owned_prefix_settling_output_ids,
     responses_payload_is_account_neutral_fresh_replay,
-    responses_replay_projection_retains_required_context,
     responses_suffix_has_response_owned_prefix_settling_output_ids,
     responses_untrimmed_suffix_has_same_owner_full_history_context,
 )
@@ -571,23 +570,9 @@ class _VerifiedDurableFullResend:
             stored_count=stored_count,
             pending_tool_calls=pending_tool_calls,
         )
-        safe_fresh_context = False
-        if not raw_prefix_settling_rejected:
-            replay_projection = project_responses_input_for_account_neutral_fresh_replay(
-                input_items,
-                stored_count=stored_count,
-                strip_encrypted_client_tool_calls=True,
-                # Classification only, mirroring classify_durable_full_resend:
-                # inline Responses-Lite developer IDs must remain visible until
-                # the exact-manifest check rejects response-owned messages.
-                preserve_developer_message_ids=True,
-                hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
-            )
-            if replay_projection is not None:
-                safe_fresh_context = _durable_full_resend_suffix_has_safe_context(
-                    replay_projection,
-                    pending_tool_calls=pending_tool_calls,
-                )
+        safe_fresh_context = not raw_prefix_settling_rejected and _durable_full_resend_suffix_has_safe_context(
+            payload, stored_count=stored_count, pending_tool_calls=pending_tool_calls
+        )
         if not safe_fresh_context and (
             responses_suffix_has_response_owned_prefix_settling_output_ids(
                 replay_input_items,
@@ -612,14 +597,17 @@ class _VerifiedDurableFullResend:
 
 
 def _durable_full_resend_suffix_has_safe_context(
-    replay_projection: AccountNeutralReplayProjection,
+    payload: ResponsesRequest,
     *,
+    stored_count: int,
     pending_tool_calls: Mapping[str, str] | None,
 ) -> bool:
-    return responses_replay_projection_retains_required_context(
-        replay_projection,
+    return durable_resend_retains_required_context(
+        cast(list[JsonValue], payload.input),
+        stored_count=stored_count,
         pending_tool_calls=pending_tool_calls,
-        allow_same_owner_agent_messages=True,
+        hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
+        client_anchored=payload.previous_response_id is not None or payload.conversation is not None,
     )
 
 
@@ -2240,15 +2228,6 @@ class _HTTPBridgeStreamingMixin:
         # wedged reattach through the session-state side door.
         fresh_reattach_anchor_suppressed_quarantined = False
 
-        def replay_projection_retains_required_context(
-            replay_projection: AccountNeutralReplayProjection,
-            lookup: DurableBridgeLookup,
-        ) -> bool:
-            return _durable_full_resend_suffix_has_safe_context(
-                replay_projection,
-                pending_tool_calls=lookup.latest_pending_tool_calls,
-            )
-
         def classify_durable_full_resend(
             lookup: DurableBridgeLookup,
         ) -> tuple[int | None, str | None, bool, _AccountNeutralReplayRejection | None]:
@@ -2261,7 +2240,6 @@ class _HTTPBridgeStreamingMixin:
             stored_count = lookup.latest_input_item_count
             if anchor_rejection is not None or stored_count is None or not isinstance(payload.input, list):
                 return None, None, False, anchor_rejection or "anchor_metadata_missing"
-            raw_input_items = cast(list[JsonValue], payload.input)
             replay_input_items = cast(list[JsonValue], payload.replay_safety_input())
             if responses_input_suffix_has_response_owned_prefix_settling_output_ids(
                 replay_input_items,
@@ -2271,20 +2249,9 @@ class _HTTPBridgeStreamingMixin:
                 durable_full_resend_raw_response_owned_rejection = True
             if durable_full_resend_raw_response_owned_rejection:
                 return stored_count, lookup.latest_input_full_fingerprint, False, None
-            replay_projection = project_responses_input_for_account_neutral_fresh_replay(
-                raw_input_items,
-                stored_count=stored_count,
-                strip_encrypted_client_tool_calls=True,
-                # Classification only: inline Responses-Lite developer IDs
-                # must remain visible until the exact-manifest check rejects
-                # response-owned messages. Cross-account replay uses the
-                # default ID-stripping projection below.
-                preserve_developer_message_ids=True,
-                hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
+            safe_fresh_context = _durable_full_resend_suffix_has_safe_context(
+                payload, stored_count=stored_count, pending_tool_calls=lookup.latest_pending_tool_calls
             )
-            safe_fresh_context = False
-            if replay_projection is not None:
-                safe_fresh_context = replay_projection_retains_required_context(replay_projection, lookup)
             return stored_count, lookup.latest_input_full_fingerprint, safe_fresh_context, None
 
         if durable_lookup is not None:
@@ -3019,24 +2986,13 @@ class _HTTPBridgeStreamingMixin:
                 durable_full_resend_context_rejection = "account_scoped_input"
                 return False
             if durable_full_resend_retains_required_context_cache is None:
-                eligibility_projection = project_responses_input_for_account_neutral_fresh_replay(
-                    cast(list[JsonValue], payload.input),
-                    stored_count=durable_full_resend_anchor_count,
-                    strip_encrypted_client_tool_calls=True,
-                    preserve_developer_message_ids=True,
-                    hoisted_instruction_positions=payload._codex_lb_hoisted_instruction_positions,
-                )
-                if eligibility_projection is None or durable_lookup is None:
-                    # A body the projection cannot rebuild carries state that
-                    # is not ours to move; a missing lookup is the pinned-owner
-                    # case. They are different fixes, so keep them distinct.
-                    durable_full_resend_context_rejection = (
-                        "account_scoped_input" if durable_lookup is not None else "no_durable_lookup"
-                    )
+                if durable_lookup is None:
+                    durable_full_resend_context_rejection = "no_durable_lookup"
                     return False
-                durable_full_resend_retains_required_context_cache = replay_projection_retains_required_context(
-                    eligibility_projection,
-                    durable_lookup,
+                durable_full_resend_retains_required_context_cache = _durable_full_resend_suffix_has_safe_context(
+                    payload,
+                    stored_count=durable_full_resend_anchor_count,
+                    pending_tool_calls=durable_lookup.latest_pending_tool_calls,
                 )
             if not durable_full_resend_retains_required_context_cache:
                 durable_full_resend_context_rejection = "missing_prior_output"

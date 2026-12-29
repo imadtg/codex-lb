@@ -271,3 +271,40 @@ def test_restore_lite_catalog_between_answer_and_user():
     assert project_codex_replay_input({"input": items}, stored_count=1, pending_tool_calls={}) == [
         {k: v for k, v in item.items() if k != "id"} for item in items
     ]
+
+
+def test_ordinary_followup_proof_uses_raw_positions_and_plain_instructions_only():
+    from app.modules.proxy.replay_safety import durable_resend_retains_required_context
+
+    answer = {**ANSWER, "phase": "final_answer"}
+    update = {"type": "message", "role": "developer", "content": [TEXT]}
+    body: list[Any] = [USER, answer, update, USER, update, USER]
+
+    def accepts(items, **changes):
+        options: dict[str, Any] = dict(
+            stored_count=1, pending_tool_calls={}, hoisted_instruction_positions=(), client_anchored=False
+        )
+        return durable_resend_retains_required_context(items, **{**options, **changes})
+
+    assert accepts(body)
+    assert body == [USER, answer, update, USER, update, USER]
+    assert not accepts(body, client_anchored=True)
+    assert not accepts(body, pending_tool_calls=None)
+    assert not accepts(body, pending_tool_calls=MANIFEST)
+    assert not accepts(body, stored_count=2)
+    assert not accepts(body, hoisted_instruction_positions=(3,))
+    assert not accepts([{"type": "additional_tools", "role": "developer", "tools": []}, *body], stored_count=2)
+    for replacement in (COMMENT, ANSWER, CALL, COMPACTION, None):
+        assert not accepts([USER, replacement, *body[2:]])
+    for invalid in (
+        {"id": "msg_scoped"},
+        {"type": None},
+        {"status": "in_progress"},
+        {METADATA: {"turn_id": "t"}},
+        {"content": [{"type": "input_file", "file_id": "private"}]},
+        {"content": [{**TEXT, "file_id": "private"}]},
+        {"extra": True},
+    ):
+        assert not accepts([USER, answer, {**update, **invalid}, USER])
+    for item in (REASONING, COMMENT, CALL, AGENT, {"type": "input_text", "text": "raw"}):
+        assert not accepts([USER, answer, update, item, USER])
